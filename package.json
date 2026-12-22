@@ -1,0 +1,51 @@
+{
+  "name": "ohara-reader",
+  "version": "1.0.0-beta.1",
+  "private": true,
+  "license": "MPL-2.0",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3011",
+    "build": "tsc --noEmit -p tsconfig.vite.json && vite build",
+    "start": "vite preview --host 0.0.0.0 --port 4173",
+    "lint": "eslint src",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "test:catalog": "node --test scripts/suwayomi-catalog.test.mjs",
+    "test:pacing": "node --test scripts/download-pacing.test.mjs scripts/migrate.test.mjs",
+    "test:offline": "node scripts/offline-storage-regression.mjs",
+    "test:offline:shell": "node scripts/offline-shell-regression.mjs",
+    "test:catalog:search": "node --test scripts/catalog-search.test.mjs",
+    "test:ui:suwayomi": "node scripts/suwayomi-ui-smoke.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@tauri-apps/api": "2.13.0",
+    "framer-motion": "^12.38.0",
+    "keen-slider": "^6.8.6",
+    "lucide-react": "^1.14.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "sonner": "^2.0.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@tauri-apps/cli": "2.13.0",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@typescript-eslint/eslint-plugin": "8.75.0",
+    "@typescript-eslint/parser": "8.75.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "eslint": "^9",
+    "playwright": "^1.65.2",
+    "tailwindcss": "^4",
+    "typescript": "^5",
+    "vite": "7.3.8"
+  },
+  "overrides": {
+    "esbuild": "0.28.2"
+  }
+}

@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+:root {
+  --font-geist-sans: "Geist Variable";
+  --font-geist-mono: "Geist Mono Variable";
+  --background: #000000;
+  --foreground: #ffffff;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+/* --- RESET TOTAL PARA ANDROID --- */
+html, body {
+  background-color: #000000;
+  color: #ffffff;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  /* IMPORTANTE: Permitimos que el contenido desborde horizontalmente 
+     para que el carril del lector funcione */
+  overflow-x: visible !important; 
+  overflow-y: auto;
+  /* Permitimos que el navegador gestione los gestos de forma natural */
+  touch-action: auto !important; 
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: none;
+}
+
+/* Ocultar barras de scroll pero permitir el funcionamiento */
+.hide-scrollbar::-webkit-scrollbar { 
+  display: none; 
+}
+.hide-scrollbar { 
+  -ms-overflow-style: none; 
+  scrollbar-width: none; 
+}
+
+/* --- OPTIMIZACIÓN DEL LECTOR --- */
+.reader-mode {
+  width: 100vw !important;
+  max-width: 100vw !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.reader-image {
+  width: 100% !important;
+  height: auto !important;
+  display: block !important;
+}
+
+/* --- TRUCO DEL BUSCADOR (Móvil vs Web) --- */
+.mobile-hide-search input {
+  display: none !important;
+}
+
+@media (min-width: 768px) {
+  .mobile-hide-search input {
+    display: block !important;
+  }
+}
+
+/* --- ESTILO PARA BÚSQUEDA EN LISTA --- */
+.search-list-item {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  padding: 1rem 0.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  transition: background-color 0.2s;
+}
+
+.search-list-item:active {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+/* Espaciado para la barra inferior */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Suavizado de transiciones */
+.animate-in {
+  animation-duration: 400ms;
+  animation-timing-function: ease-out;
+}
+
+:root { color-scheme: dark; font-synthesis: none; text-rendering: optimizeLegibility; }
+html, body { overflow-x: clip !important; scroll-behavior: smooth; }
+body { font-family: var(--font-geist-sans), "Noto Sans CJK JP", "Noto Sans CJK SC", "Noto Sans CJK KR", "Noto Sans JP", "Noto Sans SC", "Noto Sans KR", "Yu Gothic", "Meiryo", "Microsoft YaHei", "Malgun Gothic", sans-serif; }
+button, a, select, input { -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--a-ef233c,#ef233c); outline-offset: 3px; }
+::selection { background: color-mix(in srgb,var(--a-dc2626,#dc2626) 55%,transparent); color: white; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+:root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

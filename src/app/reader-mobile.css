@@ -1,0 +1,64 @@
+:root{--ink:#0b0c0f;--tile:#191a20;--ruby:var(--a-da1635,#da1635);--edge:#303137}
+#root .or-content:is(.or-offline-page,.or-suwayomi-page--catalog){background:var(--ink);min-height:100dvh;padding-top:12px;padding-bottom:calc(102px + env(safe-area-inset-bottom))}
+#root .or-content .or-page-title,#root .or-updates-heading h2{font-size:26px;line-height:1.2;font-weight:780;letter-spacing:-.04em;margin:0}
+#root .or-page-toolbar{border:0;padding:0;margin:0 0 12px}
+#root :is(.or-segments,.or-updates-mode){display:flex;background:#090a0d;border:1px solid var(--edge);border-radius:24px;padding:2px;gap:2px;margin:12px 0}
+#root :is(.or-segments,.or-updates-mode) button,.or-genres button{min-width:0;flex:1;min-height:42px;font-size:14px;font-weight:600;background:transparent;color:#ddd;border:0;border-radius:22px}
+#root :is(.or-segments,.or-updates-mode,.or-genres) button[aria-pressed=true]{background:linear-gradient(120deg,var(--a-bf1834,#bf1834),var(--a-831022,#831022));color:white;box-shadow:inset 0 0 0 1px var(--a-fc3b55,#fc3b55)}
+.or-spotlight{display:grid;isolation:isolate;position:relative;overflow:hidden;width:100%;aspect-ratio:1.57;max-height:350px;text-align:left;align-items:end;background:#19191c}
+.or-spotlight .or-spotlight-image,.or-spotlight img,.or-spotlight:after{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 30%;z-index:-2}
+.or-spotlight:after{content:"";z-index:-1;background:linear-gradient(15deg,#08080b 3%,#08080ba8 36%,transparent 80%)}
+.or-spotlight>span:last-child{padding:18px;display:grid;justify-items:start;gap:3px}
+.or-spotlight small{background:var(--ruby);padding:3px 8px;border-radius:5px;font-weight:650}
+.or-spotlight strong{font-size:clamp(23px,6vw,32px);line-height:1.06;letter-spacing:-.04em}
+.or-spotlight strong,.or-spotlight span span,.or-picks span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.or-spotlight b{font-size:14px}
+.or-picks,.or-storage-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+.or-picks button,.or-storage-summary p,.or-pop-heading,.or-limit summary{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:600}
+.or-picks button{background:var(--tile);min-height:64px;border-radius:9px;padding:9px;text-align:left;line-height:1.25}
+.or-picks button[aria-current=true]{box-shadow:inset 0 0 0 1px var(--a-ed364b,#ed364b)}
+.or-picks img{width:34px;height:34px}
+.or-pop-heading,.or-storage-summary p{justify-content:space-between}
+.or-pop-heading button{flex:none;min-height:44px}
+.or-source-directory h2,.or-library-heading h2,.or-home-section-heading h2{font-size:19px;font-weight:730}
+.or-source-directory summary,.or-date-info summary,.or-bridge summary{cursor:pointer;padding:12px 0;color:#d4d4da;font-size:14px}
+.or-genres{display:flex;overflow:auto;gap:6px}
+.or-genres button{white-space:nowrap;padding:0 12px}
+.or-storage-summary{grid-template-columns:38% 1fr;align-items:center;margin:20px auto}
+.or-storage-summary p{padding:10px 0}.or-storage-summary b{margin-left:auto}
+.or-usage,.or-usage strong{display:grid;place-content:center;border-radius:50%;aspect-ratio:1;text-align:center}
+.or-usage{width:min(30vw,140px);padding:8px;display:block}
+.or-usage strong{background:var(--ink);font-size:14px}.or-usage small{color:#aeafb9}
+.or-limit summary{cursor:pointer;justify-content:center;min-height:46px;background:var(--a-781125,#781125);border:1px solid var(--a-ee344e,#ee344e);border-radius:12px}
+.or-bridge input{width:100%;background:#22232b;padding:12px;margin:5px 0}.or-bridge p{overflow-wrap:anywhere;font-size:14px}
+#root .or-discovery-source-tools{margin:0 0 8px;min-height:0}
+#root .or-update-day{min-height:64px}
+#root .or-update-featured{border-radius:10px;min-height:148px;margin:8px 0}
+#root .or-update-featured__number{display:none}
+#root .or-update-featured__copy{padding-right:10px}
+@media(max-width:820px){
+ #root .or-content:is(.or-offline-page,.or-suwayomi-page--catalog){padding-inline:14px}
+ #root .or-spotlight{margin:-12px -14px 0;width:calc(100% + 28px)}
+ #root .or-suwayomi-grid,#root .or-update-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:15px 10px!important}
+ #root .or-home-continue{margin:20px 0;padding:0;border:0}
+ #root .or-home-continue__rail{display:flex;gap:12px;padding:0;scroll-snap-type:x proximity;overflow:auto}
+ #root .or-continue-card{display:block;flex:0 0 calc((100% - 24px)/3);min-width:0;width:auto!important;height:auto!important;padding:0;background:none;border:0;scroll-snap-align:start}
+ #root .or-continue-card__cover{display:block;width:100%;height:auto;aspect-ratio:1/1.08!important;border-radius:7px;overflow:hidden}
+ #root .or-continue-card__cover img{width:100%;height:100%;object-fit:cover}
+ #root .or-continue-card__copy{display:grid;gap:3px!important;padding:7px 0!important;text-align:left}
+ #root .or-continue-card__title,#root .or-update-card strong,#root .or-cover-card strong{font-size:14px!important;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:normal}
+ #root .or-continue-card__chapter{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #root .or-continue-card__action{display:none}
+}
+
+#root .or-update-featured{align-items:center;padding:12px 10px 12px 47%}
+#root .or-update-featured__cover{left:0;right:auto;width:48%;mask-image:linear-gradient(90deg,black 68%,transparent);opacity:1;object-fit:cover}
+#root .or-update-featured:after{background:linear-gradient(90deg,transparent 23%,#0d0e12ef 50%)}
+#root .or-update-featured__copy{width:100%;min-width:0;padding:0}
+#root .or-update-featured__copy small{font-size:13px;white-space:normal}
+#root .or-update-featured__copy strong{font-size:18px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+@media(min-width:701px) and (max-width:820px){
+ #root .or-continue-card__cover{width:100%!important;height:auto!important}
+ #root .or-site-header .or-main-nav a{padding-inline:6px;font-size:13px}
+ #root .or-site-header .or-main-nav svg{display:none}
+}

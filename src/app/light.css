@@ -1,0 +1,11 @@
+/* Light theme: flips Tailwind's neutral palette. Custom stylesheets are converted by scripts/light-theme.mjs. */
+html[data-theme=light] {
+  color-scheme: light;
+  --color-white: #16171c;
+  --color-black: #f7f7f9;
+  --color-zinc-100: #1f2026; --color-zinc-200: #2b2c33; --color-zinc-300: #3f4047; --color-zinc-400: #5b5c66;
+  --color-zinc-500: #6e6f79; --color-zinc-600: #9a9ba4; --color-zinc-700: #c4c5cc; --color-zinc-800: #e4e4e9; --color-zinc-900: #efeff2;
+  --color-amber-200: #7a4b00;
+}
+/* White text stays white on solid accent surfaces. */
+html[data-theme=light] [class*="bg-red-"] { --color-white: #fff; }

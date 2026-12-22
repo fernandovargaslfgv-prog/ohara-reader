@@ -1,0 +1,161 @@
+import {useEffect,useRef,useState} from 'react'
+import {invoke,isTauri} from '@tauri-apps/api/core'
+import {ChevronRight,RefreshCw} from 'lucide-react'
+import type {SuwayomiClient} from '@/services/suwayomi/client'
+import SuwayomiImage from './SuwayomiImage'
+type Row=Record<string,unknown>
+type Props={client:SuwayomiClient;url:string;open:(item:Row)=>void}
+type Hit={manga:Row;chapter:Row;time:number}
+type Cursor={page:number;offset:number;next:number;errors:number}
+type Index={hits:Hit[];sources:Record<string,Cursor>}
+type Slice={items:Hit[];count:number;failed:number;more:boolean}
+function path(m:Row,url:string){
+ if(!m.thumbnailUrl)return null
+ try{const u=new URL(String(m.thumbnailUrl),url);return u.pathname+u.search}catch{return null}
+}
+export function Carousel({client,url,open,items,label}:{items:Row[];label:string}&Props){
+ const [active,setActive]=useState(0)
+ if(!items.length)return null
+ return <div className="covers"><div onScroll={e=>{const el=e.currentTarget;setActive(Math.round(el.scrollLeft/(el.clientWidth+10)))}}>
+ {items.map(item=><button key={String(item.id)} onClick={()=>open(item)}>
+ <SuwayomiImage client={client} path={path(item,url)} alt="" className="hero-art"/>
+ <span><small>{String(item.day||label)}</small><strong>{String(item.title)}</strong>{item.number!=null&&<b>Cap. {String(item.number)}</b>}</span><ChevronRight/>
+ </button>)}</div>{items.length>1&&<aside>{items.map((item,i)=><i key={String(item.id)} className={i===active?'on':''}/>)}</aside>}</div>
+}
+async function scan(client:SuwayomiClient,url:string,id:string,c:Cursor,start:number,end:number):Promise<Slice>{
+ if(isTauri())return invoke('discover_today',{serverUrl:url,sourceId:id,page:c.page,offset:c.offset,start,end})
+ const data=(await client.browse(id,'LATEST',c.page)).fetchSourceManga
+ const rows=data.mangas||[], items:Hit[]=[]
+ let failed=0
+ for(const m of rows.slice(c.offset,c.offset+3)){
+  try{
+   const {manga,chapters}= (await client.fetchManga(Number(m.id))).fetchMangaAndChapters
+   for(const chapter of chapters){
+    const raw=Number(chapter.uploadDate),time=raw<1e10?raw*1000:raw
+    if(Number.isSafeInteger(time)&&start<=time&&time<end)items.push({manga,chapter,time})
+   }
+  }catch{failed++;break}
+ }
+ return {items,count:rows.length,more:Boolean(data.hasNextPage),failed}
+}
+const running=new Set<string>()
+function scope(url:string){return 'ohara.today.1:'+JSON.stringify([url,localStorage.getItem('ohara.offline.owner')])}
+type State={list:Hit[];busy:boolean;error:string}
+const snapshots=new Map<string,State>()
+export function DiscoverySession({client,url}:Pick<Props,'client'|'url'>){
+ const [list,setList]=useState<Hit[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState('')
+ const trigger=useRef(()=>{})
+ useEffect(()=>{
+  snapshots.set(scope(url),{list,busy,error})
+  window.dispatchEvent(new Event('ohara:news'))
+ },[list,busy,error,url])
+ useEffect(()=>{
+  const manual=()=>trigger.current()
+  window.addEventListener('ohara:refresh',manual)
+  return ()=>{window.removeEventListener('ohara:refresh',manual);snapshots.delete(scope(url))}
+ },[url])
+ useEffect(()=>{
+  let stopped=false,timer=0
+  const key=scope(url)
+  let index:Index={hits:[],sources:{}}
+  try{index=JSON.parse(localStorage.getItem(key)||'null')||index}catch{/* start fresh */}
+  function publish(){
+   const now=new Date(),start=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1).getTime()
+   const end=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1).getTime()
+   const previous=index.hits.length
+   index.hits=index.hits.filter(x=>x.time>=start&&x.time<end&&x.time<=Date.now()).sort((a,b)=>b.time-a.time||Number(b.chapter.chapterNumber)-Number(a.chapter.chapterNumber))
+   const grouped=new Map<string,Hit>()
+   for(const h of index.hits){
+    const k=h.manga.sourceId+':'+h.manga.id
+    if(!grouped.has(k))grouped.set(k,h)
+   }
+   index.hits=[...grouped.values()]
+   if(previous!==index.hits.length){try{localStorage.setItem(key,JSON.stringify(index))}catch{/* optional */}}
+   if(!stopped){
+    const seen=new Set<string>()
+    setList(index.hits.filter(h=>{
+     const src=h.manga.source as Row|undefined
+     if(!src?.name||h.chapter.chapterNumber==null)return true
+     const identity=JSON.stringify([src.name,h.manga.title,h.chapter.chapterNumber,h.time])
+     if(seen.has(identity))return false
+     seen.add(identity);return true
+    }))
+   }
+   return {start,end}
+  }
+  async function run(manual=false){
+   if(stopped||document.hidden||!navigator.onLine)return
+   if(running.has(key)){
+    clearTimeout(timer)
+    timer=window.setTimeout(()=>{if(!stopped){try{index=JSON.parse(localStorage.getItem(key)||'null')||index}catch{/* keep memory cache */}void run()}},2000)
+    return
+   }
+   running.add(key);setBusy(true);setError('')
+   try{
+    const sources=(await client.sources()).sources.nodes.filter(s=>s.supportsLatest&&/^\d+$/.test(String(s.id))&&!/^local source$/i.test(String(s.name)))
+    if(stopped)return
+    if(!sources.length)setError('Ninguna fuente ofrece novedades recientes.')
+    const ids=new Set(sources.map(s=>String(s.id)))
+    index.hits=index.hits.filter(h=>ids.has(String(h.manga.sourceId)))
+    publish()
+    const ordered=[...ids].sort((a,b)=>(index.sources[a]?.next||0)-(index.sources[b]?.next||0))
+    // Several sources at once; each individual source still gets one request at a time.
+    const worker=async()=>{for(let id=ordered.shift();id!==undefined;id=ordered.shift()){
+     if(stopped||document.hidden||!navigator.onLine)break
+     const c=index.sources[id]??={page:1,offset:0,next:0,errors:0}
+     if(c.next>Date.now()&&(!manual||c.errors||c.next>Date.now()+3000000))continue
+     if(manual){c.page=1;c.offset=0}
+     try{
+      const {start,end}=publish()
+      const result=await scan(client,url,id,c,start,Math.min(end,Date.now()+1))
+      if(stopped)break
+      for(const h of result.items){
+       const {id:mid,title,thumbnailUrl}=h.manga
+       index.hits.push({time:h.time,manga:{id:mid,title,thumbnailUrl:thumbnailUrl||('/api/v1/manga/'+mid+'/thumbnail'),sourceId:id,source:{name:sources.find(x=>String(x.id)===id)?.name}},chapter:{id:h.chapter.id,chapterNumber:h.chapter.chapterNumber}})
+      }
+      if(result.failed){
+       c.offset+=result.failed
+       if(c.offset>=result.count)c.offset=0
+       throw Error()
+      }
+      c.offset+=3
+      if(c.offset>=result.count){c.offset=0;c.page=result.more&&c.page<100&&result.items.length?c.page+1:1}
+      c.errors=0;c.next=Date.now()+3600000
+     }catch{
+      c.next=Date.now()+Math.min(21600000,300000*2**Math.min(c.errors++,7))
+      if(!stopped)setError('Alguna fuente no respondió. Se reintentará más tarde.')
+     }
+     publish();localStorage.setItem(key,JSON.stringify(index))
+     await new Promise(resolve=>setTimeout(resolve,1500))
+    }}
+    await Promise.all(Array.from({length:3},worker))
+   }catch{if(!stopped)setError('No se pudieron actualizar las novedades. Comprueba la conexión.')}
+   finally{running.delete(key);if(!stopped){setBusy(false);window.clearTimeout(timer);const next=Math.min(Date.now()+3600000,...Object.values(index.sources).map(c=>c.next).filter(t=>t>Date.now()));timer=window.setTimeout(run,Math.max(30000,next-Date.now()))}}
+  }
+  function resume(){publish();void run()}
+  trigger.current=()=>void run(true)
+  publish();timer=window.setTimeout(run,100)
+  const rollover=window.setInterval(()=>{if(!document.hidden)publish()},60000)
+  document.addEventListener('visibilitychange',resume);window.addEventListener('online',resume)
+  return()=>{stopped=true;clearTimeout(timer);clearInterval(rollover);document.removeEventListener('visibilitychange',resume);window.removeEventListener('online',resume)}
+ },[client,url])
+ return null
+}
+export default function Today({client,url,open}:Props){
+ const read=()=>snapshots.get(scope(url))||{busy:true,error:'',list:[]}
+ const [{list,busy,error},setState]=useState<State>(read)
+ useEffect(()=>{
+  const update=()=>setState(read())
+  update()
+  window.addEventListener('ohara:news',update)
+  return()=>window.removeEventListener('ohara:news',update)
+ },[url])
+ const today=new Date().setHours(0,0,0,0)
+ const rows=list.map(h=>({...h.manga,day:h.time>=today?'Hoy':'Ayer',number:Number(h.chapter.chapterNumber)>=0?h.chapter.chapterNumber:undefined}))
+ const n=rows.length<=4?1:Math.min(4,rows.length-3)
+ return <section className="today"><header><h1>Novedades</h1><button aria-label="Actualizar novedades" disabled={busy} onClick={()=>window.dispatchEvent(new Event('ohara:refresh'))}><RefreshCw className={busy?'animate-spin':''}/></button></header>
+ <Carousel {...{client,url,open}} items={rows.slice(0,n)} label="Hoy"/>
+ <div className="today-grid">{list.slice(n).map(h=><button key={String(h.manga.sourceId)+':'+h.manga.id} onClick={()=>open(h.manga)}>
+ <SuwayomiImage client={client} path={path(h.manga,url)} alt="" className="hero-art"/><strong>{String(h.manga.title)}</strong>{h.chapter.chapterNumber!=null&&Number(h.chapter.chapterNumber)>=0&&<b>{h.time<today?'Ayer · ':''}Cap. {String(h.chapter.chapterNumber)}</b>}</button>)}</div>
+ {!list.length&&<p role="status">{busy?'Buscando publicaciones recientes…':'No hay publicaciones confirmadas de hoy ni de ayer.'}</p>}{error&&<p role="alert">{error}</p>}</section>
+}

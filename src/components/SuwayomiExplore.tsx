@@ -1,0 +1,466 @@
+import {cached,remember} from '@/services/suwayomi/deviceCache'
+import {BookOpen, Info} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, Check, ChevronRight, Clock3, Download, Flame, Heart, Library, LoaderCircle, Play, Search } from 'lucide-react';
+import { useI18n } from '@/i18n';
+import { SuwayomiClient, type BrowseKind, type SourceFilterChange, type SuwayomiSourceFilter } from '@/services/suwayomi/client';
+import type { SuwayomiServer } from '@/services/suwayomi/servers';
+
+
+import ReaderShell from '@/components/reader/ReaderShell';
+import OfflineChapterBatch from '@/components/offline/OfflineChapterBatch';
+import SuwayomiCategoryManager from '@/components/SuwayomiCategoryManager';
+import SuwayomiUpdateManager from '@/components/SuwayomiUpdateManager';
+import Today,{Carousel} from './Today';
+import SuwayomiExtensionsSettings from './SuwayomiExtensionsSettings';
+import { SlidersHorizontal,Layers } from 'lucide-react';
+import SuwayomiImage from '@/components/SuwayomiImage';
+import { DesktopRail, MobileNavigation } from '@/components/PrimaryNavigation';
+import { Button, ButtonLink } from '@/components/ui/Button';
+import { chapterKey, ensureOfflineOwner, loadOfflinePage } from "@/services/offline/storage";
+import { reconcileSuwayomiOfflineProgress } from "@/services/offline/suwayomiProgressSync";
+import { readLibraryCache, writeLibraryCache } from "@/services/suwayomi/libraryCache";
+
+type Row=Record<string,unknown>;
+type Source={id:string;name:string;displayName?:string;lang:string;supportsLatest:boolean;iconUrl?:string|null};
+const asRows=(x:unknown):Row[]=>Array.isArray(x)?x.filter(v=>typeof v==='object'&&v!==null) as Row[]:[];
+
+const CATEGORY_QUERY='query OharaLibraryCategories { categories(first:100) { nodes { id name isDefaultCategory } } }';
+function imagePath(value:unknown,base:string):string|null{if(typeof value!=='string'||!value)return null;try{const u=new URL(value,base);if(!['http:','https:'].includes(u.protocol))return null;return u.pathname}catch{return null}}
+function metadataValues(value:unknown):string[]{const values=Array.isArray(value)?value:[value];return values.flatMap(item=>typeof item==='string'?item.split(','):[]).map(item=>item.trim()).filter(Boolean)}
+
+async function loadWork(client:SuwayomiClient,id:number){
+ // Read Suwayomi's own rows first. Fetch from the extension only on a miss.
+ try{
+  const result=await client.graphql<{manga:Row;chapters:{nodes:Row[];totalCount:number}}>(
+   'query Work($id:Int!){manga(id:$id){id title sourceId source{name} status description artist author genre thumbnailUrl inLibrary categories{nodes{id name}} lastReadChapter{id chapterNumber pageCount lastPageRead isRead}} chapters(first:100,filter:{mangaId:{equalTo:$id}}){totalCount nodes{id sourceOrder name chapterNumber uploadDate pageCount isRead lastPageRead isDownloaded isBookmarked}}}',{id})
+  if(result.manga&&result.chapters.nodes.length){
+   const rows=[...result.chapters.nodes]
+   while(rows.length<result.chapters.totalCount){
+    const data=await client.graphql<{chapters:{nodes:Row[]}}>('query MoreWork($id:Int!,$offset:Int!){chapters(first:100,offset:$offset,filter:{mangaId:{equalTo:$id}}){nodes{id sourceOrder name chapterNumber uploadDate pageCount isRead lastPageRead isDownloaded isBookmarked}}}',{id,offset:rows.length})
+    if(!data.chapters.nodes.length)break
+    rows.push(...data.chapters.nodes)
+   }
+   return {fetchMangaAndChapters:{manga:result.manga,chapters:rows}}
+  }
+ }catch{/* older schema, fall through */}
+ return client.fetchManga(id)
+}
+function percent(c:Row){
+ if(c.isRead)return 100
+ if(!(Number(c.pageCount)>0)||c.lastPageRead==null)return null
+ return Math.max(0,Math.min(100,Math.round((Number(c.lastPageRead)+1)*100/Number(c.pageCount))))
+}
+function activityDate(c:Row){
+ const n=Number(c.lastReadAt)
+ if(!n)return ''
+ const d=new Date(n<1e11?n*1000:n)
+ return d.toLocaleString('es-ES',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+}
+function chapterText(c:Row){
+ return c.chapterNumber!=null&&Number(c.chapterNumber)>=0?'Cap. '+c.chapterNumber:String(c.name||'')
+}
+function authors(m:Row){
+ return [...new Set([m.author,m.artist].flatMap(metadataValues))].join(' · ')
+}
+export default function SuwayomiExplore({server,mode='explore',navSection}:{server:SuwayomiServer;mode?:'home'|'explore'|'updates'|'library'|'favorites'|'history'|'featured'|'creators';navSection?:'home'|'featured'|'explore'|'creators'|'library'|'updates'|'downloads'|'settings'}){
+ const sourceScope=JSON.stringify([server.url,ensureOfflineOwner()]); const {locale}=useI18n();const es=locale==='es';const client=useMemo(()=>new SuwayomiClient(server),[server]);const [ready,setReady]=useState(false);const [sources,setSources]=useState<Source[]>([]);const [sourceId,setSourceId]=useState('');const [language,setLanguage]=useState('all');const [sourceSearch,setSourceSearch]=useState('');const [sourceFilters,setSourceFilters]=useState<SuwayomiSourceFilter[]>([]);const [filterChanges,setFilterChanges]=useState<Record<number,SourceFilterChange>>({});const [pinnedSources,setPinnedSources]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem('ohara.suwayomi-pinned-sources.v2:'+sourceScope)||'[]').filter((x:unknown)=>typeof x==='string')}catch{return[]}});const [categories,setCategories]=useState<{id:string;name:string;isDefaultCategory:boolean}[]>([]);const [activeCategory,setActiveCategory]=useState('all');const [sortMode,setSortMode]=useState<'title'|'unread'|'recent'>('recent');const [libraryHasNext,setLibraryHasNext]=useState(false);const [libraryTotal,setLibraryTotal]=useState(0);const [kind,setKind]=useState<BrowseKind>('POPULAR');const [query,setQuery]=useState('');const [appliedLibraryQuery,setAppliedLibraryQuery]=useState('');const [creatorFilter,setCreatorFilter]=useState('');const [selectionMode,setSelectionMode]=useState(false);const [selectedChapterIds,setSelectedChapterIds]=useState<Set<string>>(()=>new Set());const [items,setItems]=useState<Row[]>([]);const [hasNext,setHasNext]=useState(false);const [page,setPage]=useState(1);const [manga,setManga]=useState<Row|null>(null);const [chapters,setChapters]=useState<Row[]>([]);const [pages,setPages]=useState<string[]>([]);const [chapter,setChapter]=useState<Row|null>(null);const [pageIndex,setPageIndex]=useState(0);const [offlineOwner,setOfflineOwner]=useState(()=>ensureOfflineOwner());const [busy,setBusy]=useState(false);const [libraryBusy,setLibraryBusy]=useState(false);const [openingChapterId,setOpeningChapterId]=useState('');const [error,setError]=useState('');const [notice,setNotice]=useState('');const [expandedDescription,setExpandedDescription]=useState(false);const librarySearchRef=useRef<HTMLInputElement>(null);const verifiedServer=useRef('');useEffect(()=>{const params=new URLSearchParams(location.search);if(!['home','library'].includes(mode)||!ready||params.get('focus')!=='search')return;const frame=requestAnimationFrame(()=>{librarySearchRef.current?.focus();params.delete('focus');const query=params.toString();window.history.replaceState(null,'',location.pathname+(query?'?'+query:'')+location.hash)});return()=>cancelAnimationFrame(frame)},[mode,ready]);
+ useEffect(()=>{if(mode!=='home'&&mode!=='library')return;const timer=window.setTimeout(()=>setAppliedLibraryQuery(query.trim().slice(0,200)),250);return()=>window.clearTimeout(timer)},[query,mode]);
+
+ const [details,setDetails]=useState(false),[menu,setMenu]=useState(''),[order,setOrder]=useState(false),[filter,setFilter]=useState('Todos');
+ const [batch,setBatch]=useState('');
+ const favorite=(rows:Row[])=>rows.find(c=>['favoritos','favorites'].includes(String(c.name).trim().toLowerCase()));
+ const isFavorite=(item:Row)=>Boolean(favorite(asRows((item.categories as Row)?.nodes)));
+ async function toggleFavorite(item:Row){
+  setBusy(true);setError('');
+  try{
+   let category=favorite(asRows((await client.categories()).categories.nodes));
+   if(!category){
+    if(!confirm('¿Crear la categoría Favoritos en Suwayomi?'))return;
+    await client.action('category.create',{name:'Favoritos'});
+    category=favorite(asRows((await client.categories()).categories.nodes));
+   }
+   if(!category)throw Error('No se pudo confirmar la categoría Favoritos');
+   if(!item.inLibrary){
+    if(!confirm('¿Añadir esta obra a tu biblioteca y a Favoritos?'))return;
+    await client.updateLibrary(Number(item.id),true);
+   }
+   const remove=isFavorite(item),id=Number(category.id);
+   await client.action('manga.categories',{id:Number(item.id),patch:remove?{removeFromCategories:[id]}:{addToCategories:[id]}});
+   const nodes=asRows((item.categories as Row)?.nodes).filter(c=>Number(c.id)!==id);
+   if(!remove)nodes.push(category);
+   const updated={...item,inLibrary:true,categories:{nodes}};
+   setManga(updated);setItems(old=>old.map(x=>x.id===item.id?updated:x).filter(x=>mode!=='favorites'||isFavorite(x)));
+  }catch{setError('No se pudo actualizar Favoritos. Comprueba los permisos y la biblioteca.')}finally{setBusy(false)}
+ }
+ const historyKey='ohara.activity.1:'+sourceScope
+ const [recent,setRecent]=useState<Row[]>(()=>{try{return JSON.parse(localStorage.getItem(historyKey)||'[]')}catch{return[]}})
+ const lastActivity=useRef(0)
+ useEffect(()=>{
+  if(!['home','history','library'].includes(mode))return
+  const refresh=()=>{if(!document.hidden&&!chapter)void historyPage(0).catch(()=>undefined)}
+  document.addEventListener('visibilitychange',refresh)
+  window.addEventListener('online',refresh)
+  return()=>{document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh)}
+ },[mode,chapter,client])
+ function storeRecent(rows:Row[]){
+   setRecent(rows)
+   try{localStorage.setItem(historyKey,JSON.stringify(rows.slice(0,100)))}catch{/* optional cache */}
+   if(mode==='history')setItems(rows)
+ }
+ const [historyOffset,setHistoryOffset]=useState(0);
+ async function historyPage(offset:number){
+  const stamp=lastActivity.current;const result=await client.graphql<{chapters:{nodes:Row[];pageInfo:{hasNextPage:boolean}}}>('query History($offset:Int!){chapters(first:100,offset:$offset,filter:{lastReadAt:{greaterThan:"0"}},order:[{by:LAST_READ_AT,byType:DESC}]){pageInfo{hasNextPage} nodes{id name lastReadAt lastPageRead pageCount chapterNumber isRead manga{id title thumbnailUrl sourceId source{name} inLibrary categories{nodes{id name}}}}}}',{offset});
+  if(stamp!==lastActivity.current)return
+  const out=offset?[...recent]:[]
+  for(const c of result.chapters.nodes){
+   const {manga,...position}=c
+   const m=manga as Row
+   if(m&&!out.some(x=>x.id===m.id))out.push({...m,lastReadChapter:position})
+  }
+  storeRecent(out)
+  if(mode!=='history')return
+  setHistoryOffset(offset+100);setLibraryHasNext(result.chapters.pageInfo.hasNextPage);
+ }
+ const [limit,setLimit]=useState(40)
+ const [explicitSort,setExplicitSort]=useState(false)
+ const filteredChapters=chapters.filter(c=>filter==='Todos'||(filter==='Leídos'?c.isRead:filter==='No leídos'?!c.isRead:c.isDownloaded)).sort((a,b)=>(order?1:-1)*(Number(a.chapterNumber)-Number(b.chapterNumber)));
+
+
+
+
+ const resumeRow=filteredChapters.find(c=>c.id===(manga?.lastReadChapter as Row)?.id)
+ const shownChapters=(resumeRow&&!explicitSort&&filter==='Todos'&&!order?[resumeRow,...filteredChapters.filter(c=>c!==resumeRow)]:filteredChapters).slice(0,limit)
+ const [sourcesRevision,refreshSources]=useState(0)
+ const [exploreTab,setExploreTab]=useState(location.search.includes('tab=sources')?'sources':'catalog');
+ const [genre,setGenre]=useState('');
+ const genres=useMemo(()=>[...new Set(items.flatMap(item=>metadataValues(item.genre)))].sort(),[items]);
+ const sourceList=useMemo(()=>sources.filter(s=>language==='all'||s.lang===language),[sources,language]);
+ const sourceMatches=useMemo(()=>sourceList.filter(s=>(s.displayName||s.name).toLocaleLowerCase().includes(sourceSearch.trim().toLocaleLowerCase())).sort((a,b)=>Number(pinnedSources.includes(b.id))-Number(pinnedSources.includes(a.id))||(a.displayName||a.name).localeCompare(b.displayName||b.name)),[sourceList,sourceSearch,pinnedSources]);
+ const sourceGroups=useMemo(()=>Object.entries(sourceMatches.reduce<Record<string,Source[]>>((groups,source)=>{(groups[source.lang||'other']??=[]).push(source);return groups},{})),[sourceMatches]);
+ const visibleItems=useMemo(()=>{let result=items;
+   if(mode==='home'||mode==='library'||mode==='history'||mode==='favorites'){
+     if(query.trim())result=result.filter(item=>String(item.title||'').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+     if(activeCategory!=='all')result=result.filter(item=>{const cats=(item.categories as {nodes?:Row[]}|undefined)?.nodes||[];return cats.some(category=>String(category.id)===activeCategory)});
+     if(sortMode==='unread')result=[...result].sort((a,b)=>Number(b.unreadCount||0)-Number(a.unreadCount||0));
+     if(mode==='history')result=result.filter(item=>Boolean(item.lastReadChapter));
+   }
+   if(mode==='creators')result=creatorFilter?result.filter(item=>[item.author,item.artist].some(value=>String(value||'').trim()===creatorFilter)):[];
+   if(mode==='explore'&&exploreTab==='catalog'&&genre)return result.filter(item=>metadataValues(item.genre).includes(genre));
+   return result
+ },[genre,exploreTab,items,mode,query,activeCategory,sortMode,creatorFilter]);
+ const creatorEntries=useMemo(()=>{const counts=new Map<string,number>();for(const item of items){for(const value of [item.author,item.artist]){const name=String(value||'').trim();if(name)counts.set(name,(counts.get(name)||0)+1)}}return [...counts].map(([name,count])=>({name,count})).sort((a,b)=>a.name.localeCompare(b.name))},[items]);
+ const togglePinnedSource=(id:string)=>setPinnedSources(current=>{const next=current.includes(id)?current.filter(x=>x!==id):[...current,id];try{localStorage.setItem('ohara.suwayomi-pinned-sources.v2:'+sourceScope,JSON.stringify(next))}catch{}return next});
+ const selectSource=(id:string)=>{let recent:string[]=[];try{recent=JSON.parse(localStorage.getItem('ohara.suwayomi-recent-sources.v2:'+sourceScope)||'[]')}catch{};try{localStorage.setItem('ohara.suwayomi-recent-sources.v2:'+sourceScope,JSON.stringify([id,...recent.filter(x=>x!==id)].slice(0,8)))}catch{};location.href='/?view=explore&sourceId='+encodeURIComponent(id)};
+
+
+ useEffect(()=>{let active=true;const initialize=async()=>{
+   if(mode==="explore"&&exploreTab==="sources"){setReady(true);return}
+   if(['home','library','creators'].includes(mode)){const cached=activeCategory==='all'&&!appliedLibraryQuery?readLibraryCache(server.url):null;if(active&&cached){setItems(cached.items);setReady(true)}}
+   if(mode==='history'){if(recent.length){setItems(recent);setReady(true)}await historyPage(0);setReady(true);return}
+   if(mode==='home'||mode==='library')void historyPage(0).catch(()=>undefined)
+   if(!['home','library','updates'].includes(mode)&&verifiedServer.current!==server.url){await client.status();if(active)verifiedServer.current=server.url}
+
+   if(mode==='favorites'){
+    const cat=favorite(asRows((await client.categories()).categories.nodes));
+    if(cat){const data=await client.libraryPage(0,100,{categoryId:Number(cat.id)});setActiveCategory(String(cat.id));setItems(asRows(data.mangas.nodes));setLibraryHasNext(Boolean(data.mangas.pageInfo?.hasNextPage))}
+    setReady(true);return
+   }
+   if(mode==='home'||mode==='library'||mode==='creators'){
+     const library=await client.libraryPage(0,100,{categoryId:activeCategory==='all'?undefined:Number(activeCategory),title:appliedLibraryQuery,sort:sortMode});
+     if(active){
+       const next=asRows(library.mangas?.nodes);
+       setItems(next);setLibraryTotal(library.mangas?.totalCount||0);setLibraryHasNext(Boolean(library.mangas?.pageInfo?.hasNextPage));
+       if(activeCategory==='all'&&!appliedLibraryQuery)writeLibraryCache(server.url,next);setReady(true)
+     }
+     return
+   }
+   if(mode==='updates'||(mode==='explore'&&exploreTab==='sources')){if(active)setReady(true);return}
+   const data=await client.sources() as unknown as {sources:{nodes:Source[]}};
+   if(!active)return;
+   const next=Array.isArray(data.sources?.nodes)?data.sources.nodes:[];
+   setSources(next);
+   const requested=new URLSearchParams(location.search).get('sourceId')||'';
+   let recentSources:string[]=[];try{recentSources=JSON.parse(localStorage.getItem('ohara.suwayomi-recent-sources.v2:'+sourceScope)||'[]')}catch{}
+   const usableSource=(id:string)=>next.some(source=>source.id===id&&!/^\s*local source\s*$/i.test(source.displayName||source.name));
+   const preferred=(mode==='featured'||mode==='explore')?(recentSources.find(usableSource)||pinnedSources.find(usableSource)||next.find(source=>!/^\s*local source\s*$/i.test(source.displayName||source.name))?.id||next[0]?.id||''):'';
+   setSourceId(requested&&next.some(x=>x.id===requested)?requested:preferred);
+   setReady(true)
+ };void initialize().catch(e=>{if(active){setReady(current=>current||['home','library','history','creators','updates'].includes(mode));setError(e instanceof Error?e.message:(es?'Conecta primero un servidor Suwayomi desde Ajustes.':'Connect a Suwayomi server in Settings first.'))}});return()=>{active=false}},[client,es,mode,server.url,activeCategory,appliedLibraryQuery,sortMode,pinnedSources,sourcesRevision]);
+ useEffect(()=>{if(!['home','library'].includes(mode))return;let active=true;void client.graphql<{categories:{nodes:{id:number|string;name:string;isDefaultCategory?:boolean}[]}}>(CATEGORY_QUERY).then(data=>{if(active)setCategories(Array.isArray(data.categories?.nodes)?data.categories.nodes.map(x=>({id:String(x.id),name:x.name,isDefaultCategory:Boolean(x.isDefaultCategory)})):[])}).catch(()=>{if(active)setCategories([])});return()=>{active=false}},[client,mode]);
+ useEffect(()=>{if((mode!=='explore'&&mode!=='featured')||!sourceId)return;let active=true;setSourceFilters([]);setFilterChanges({});void client.sourceFilters(sourceId).then(filters=>{if(active)setSourceFilters(filters)}).catch(()=>{if(active)setSourceFilters([])});return()=>{active=false}},[client,mode,sourceId]);
+
+ const browseId=useRef(0)
+ const pendingBrowse=useRef<AbortController|null>(null)
+ useEffect(()=>()=>{browseId.current++;pendingBrowse.current?.abort()},[sourceId])
+ function showSources(){
+  if(pendingBrowse.current&&busy)setSourceId('')
+  browseId.current++;pendingBrowse.current?.abort()
+  setBusy(false);setError('');setExploreTab('sources')
+ }
+ const browse=useCallback(async(nextKind:BrowseKind,nextPage=1,nextQuery=query)=>{if(!sourceId){setError(es?'No hay fuentes instaladas. Instala y habilita una fuente en Suwayomi.':'No sources are available. Install and enable a source in Suwayomi.');return;}const ticket=++browseId.current;pendingBrowse.current?.abort();const controller=new AbortController();pendingBrowse.current=controller;setBusy(true);setError('');setKind(nextKind);setPage(nextPage);try{const result=await client.browse(sourceId,nextKind,nextPage,nextQuery,Object.values(filterChanges),controller.signal);if(ticket!==browseId.current)return;setGenre('');setItems(asRows(result.fetchSourceManga?.mangas));setHasNext(Boolean(result.fetchSourceManga?.hasNextPage))}catch(e){if(ticket!==browseId.current)return;setError(e instanceof Error?e.message:(es?'La fuente no respondió':'The source did not respond'))}finally{if(ticket===browseId.current)setBusy(false)}},[client,sourceId,query,filterChanges,es]);
+ async function loadMoreLibrary(){if(busy||!libraryHasNext)return;setBusy(true);setError('');try{if(mode==='history'){await historyPage(historyOffset);return}const options={categoryId:activeCategory==='all'?undefined:Number(activeCategory),title:appliedLibraryQuery,sort:sortMode};const data=await client.libraryPage(items.length,100,options);const next=asRows(data.mangas?.nodes);setItems(current=>{const merged=[...current,...next];if(activeCategory==='all'&&!appliedLibraryQuery)writeLibraryCache(server.url,merged);return merged});setLibraryHasNext(Boolean(data.mangas?.pageInfo?.hasNextPage))}catch(e){setError(e instanceof Error?e.message:'Could not load more library items')}finally{setBusy(false)}}
+ const refreshLibraryAfterUpdate=useCallback(async()=>{const options={categoryId:activeCategory==='all'?undefined:Number(activeCategory),title:appliedLibraryQuery,sort:sortMode};const data=await client.libraryPage(0,100,options);const next=asRows(data.mangas?.nodes);setItems(next);setLibraryTotal(data.mangas?.totalCount||0);setLibraryHasNext(Boolean(data.mangas?.pageInfo?.hasNextPage));if(activeCategory==='all'&&!appliedLibraryQuery)writeLibraryCache(server.url,next)},[client,server.url,activeCategory,appliedLibraryQuery,sortMode]);
+
+ const updateSourceFilter=(rootPosition:number,change:Omit<SourceFilterChange,'position'>,childPosition?:number)=>{
+   setFilterChanges(current=>{const next={...current};const root=next[rootPosition]||{position:rootPosition};
+     next[rootPosition]=childPosition===undefined?{...root,...change,position:rootPosition}:{...root,position:rootPosition,groupChange:{position:childPosition,...change}};
+     return next})
+ };
+ const renderSourceFilter=(filter:SuwayomiSourceFilter,position:number,groupPosition?:number):ReactNode=>{
+   const active=groupPosition===undefined?filterChanges[position]:(filterChanges[groupPosition]?.groupChange?.position===position?filterChanges[groupPosition]?.groupChange:undefined);
+   const id=(groupPosition===undefined?'filter-':'group-filter-')+String(groupPosition??'')+'-'+position;
+   const update=(change:Omit<SourceFilterChange,'position'>)=>updateSourceFilter(groupPosition??position,change,groupPosition===undefined?undefined:position);
+   if(filter.__typename==='HeaderFilter')return filter.name?<p key={id} className="text-xs leading-relaxed text-zinc-400">{filter.name}</p>:null;
+   if(filter.__typename==='SeparatorFilter')return <hr key={id} className="border-white/10"/>;
+   if(filter.__typename==='GroupFilter')return <details key={id} className="or-source-filter-group border border-white/10 px-3 py-2"><summary className="min-h-10 cursor-pointer py-2 text-sm font-medium">{filter.name}</summary><div className="grid gap-3 pb-2">{(filter.filters||[]).map((child,index)=>renderSourceFilter(child,index,position))}</div></details>;
+   if(filter.__typename==='SelectFilter'||filter.__typename==='SortFilter'){
+     const values=filter.values||[];const currentIndex=filter.__typename==='SelectFilter'?(active?.selectState??filter.selectDefault??0):(active?.sortState?.index??filter.sortDefault?.index??0);
+     return <label key={id} className="grid min-w-0 gap-1 text-xs text-zinc-400">{filter.name}<span className="flex items-center gap-2"><select value={currentIndex} onChange={event=>{const index=Number(event.target.value);if(filter.__typename==='SortFilter')update({sortState:{ascending:active?.sortState?.ascending??filter.sortDefault?.ascending??true,index}});else update({selectState:index})}} className="min-h-11 w-full min-w-0 bg-[#202022] px-3 text-sm text-white">{values.map((value,index)=><option key={index} value={index}>{value}</option>)}</select>{filter.__typename==='SortFilter'&&<button type="button" aria-label="Cambiar orden ascendente/descendente" onClick={()=>update({sortState:{ascending:!(active?.sortState?.ascending??filter.sortDefault?.ascending??true),index:currentIndex}})} className="min-h-11 min-w-11 border border-white/10">{(active?.sortState?.ascending??filter.sortDefault?.ascending??true)?'↑':'↓'}</button>}</span></label>
+   }
+   if(filter.__typename==='TextFilter')return <label key={id} className="grid gap-1 text-xs text-zinc-400">{filter.name}<input value={active?.textState??filter.textDefault??''} onChange={event=>update({textState:event.target.value.slice(0,200)})} maxLength={200} className="min-h-11 bg-[#202022] px-3 text-sm text-white"/></label>;
+   if(filter.__typename==='CheckBoxFilter')return <label key={id} className="flex min-h-11 items-center gap-3 text-sm text-zinc-200"><input type="checkbox" checked={active?.checkBoxState??filter.checkboxDefault??false} onChange={event=>update({checkBoxState:event.target.checked})} className="size-5 accent-red-500"/>{filter.name}</label>;
+   if(filter.__typename==='TriStateFilter')return <div key={id} className="grid gap-2"><span className="text-sm text-zinc-200">{filter.name}</span><div className="grid grid-cols-3 gap-1">{(['IGNORE','INCLUDE','EXCLUDE'] as const).map(value=><button type="button" key={value} aria-pressed={(active?.triState??filter.triDefault??'IGNORE')===value} onClick={()=>update({triState:value})} className={'min-h-10 border px-2 text-xs '+((active?.triState??filter.triDefault??'IGNORE')===value?'border-red-500 bg-red-500/15 text-white':'border-white/10 text-zinc-400')}>{value==='IGNORE'?(es?'Cualquiera':'Any'):value==='INCLUDE'?(es?'Incluir':'Include'):(es?'Excluir':'Exclude')}</button>)}</div></div>;
+   return null
+ };
+ useEffect(()=>{if((mode==='explore'||mode==='featured')&&ready&&sourceId&&exploreTab!=='sources')void browse('POPULAR',1,'')},[ready,sourceId,mode]);
+ const detailRequest=useRef(0);
+ async function openManga(item:Row){
+ const request=++detailRequest.current;
+ window.scrollTo({top:0,behavior:'instant'});
+ document.querySelector('.or-content')?.scrollTo(0,0);
+ setExplicitSort(false);setOrder(false);setLimit(40);setMenu('');setDetails(false);setBatch('');setFilter('Todos');setSelectedChapterIds(new Set());setSelectionMode(false);const source=String(item.sourceId||sourceId);const metaKey='detail:'+sourceScope+':'+item.id
+ const last=recent.find(x=>x.id===item.id)?.lastReadChapter||item.lastReadChapter
+ setManga({...item,sourceId:source,lastReadChapter:last});setNotice('')
+ let fetched=false
+ void cached<Row>(metaKey).then(meta=>{
+  if(meta&&!fetched&&request===detailRequest.current)setManga(m=>m?{...meta,...m}:m)
+ })
+ setChapters(asRows(item.chapters));setBusy(true);setError('');setExpandedDescription(false);try{const result=await loadWork(client,Number(item.id));if(request!==detailRequest.current)return;const data=result.fetchMangaAndChapters;fetched=true
+ const {title,author,artist,genre,description,thumbnailUrl}=data.manga
+ void remember(metaKey,{title,author,artist,genre,description,thumbnailUrl})
+ if(Boolean(data.manga?.inLibrary)&&categories.length===0){void client.categories().then(categoryData=>setCategories(asRows(categoryData.categories?.nodes).map(x=>({id:String(x.id),name:String(x.name||''),isDefaultCategory:Boolean(x.isDefaultCategory)})))).catch(()=>undefined)}setManga(current=>current&&String(current.id)===String(item.id)?{...current,...data.manga,sourceId:source}:current);setChapters(asRows(data.chapters))}catch(e){if(request!==detailRequest.current)return;setError(e instanceof Error?e.message:(es?'No se pudieron cargar los capítulos':'Could not load chapters'))}finally{if(request===detailRequest.current)setBusy(false)}}
+ const autoOpened=useRef('');useEffect(()=>{const requestedManga=new URLSearchParams(location.search).get('mangaId'),requestedSource=new URLSearchParams(location.search).get('sourceId');if(mode!=='explore'||!ready||!requestedManga||!requestedSource||requestedSource!==sourceId)return;const key=`${server.url}:${requestedSource}:${requestedManga}`;if(autoOpened.current===key)return;autoOpened.current=key;void openManga({id:Number(requestedManga),sourceId:requestedSource,title:''})},[mode,ready,sourceId,server.url,manga]);
+ async function toggleLibrary(){if(!manga)return;const inLibrary=Boolean(manga.inLibrary);setBusy(true);setLibraryBusy(true);setError('');try{await client.updateLibrary(Number(manga.id),!inLibrary);setManga({...manga,inLibrary:!inLibrary});setNotice(es?(!inLibrary?'Añadido a tu biblioteca':'Quitado de tu biblioteca'):(!inLibrary?'Added to your library':'Removed from your library'));if((mode==='library'||mode==='home')&&inLibrary)setItems(items.filter(x=>Number(x.id)!==Number(manga.id)))}catch(e){setError(e instanceof Error?e.message:(es?'No se pudo actualizar la biblioteca':'Could not update library'))}finally{setBusy(false);setLibraryBusy(false)}}
+ async function updateChapterState(item:Row,patch:{isRead?:boolean;isBookmarked?:boolean}){const id=Number(item.id);if(!Number.isSafeInteger(id)||id<=0)return;setBusy(true);setError('');try{await client.action('chapters.update',{ids:[id],patch});setChapters(current=>current.map(ch=>Number(ch.id)===id?{...ch,...patch}:ch));setNotice(es?'Capítulo actualizado':'Chapter updated');return true}catch(e){setError(e instanceof Error?e.message:(es?'No se pudo actualizar el capítulo':'Could not update chapter'))}finally{setBusy(false)}}
+ async function bulkUpdateChapterRead(isRead:boolean){const ids=Array.from(selectedChapterIds).map(Number).filter(id=>Number.isSafeInteger(id)&&id>0).slice(0,500);if(!ids.length)return;setBusy(true);setError('');try{await client.action('chapters.update',{ids,patch:{isRead}});const selected=new Set(ids.map(String));setChapters(current=>current.map(ch=>selected.has(String(ch.id))?{...ch,isRead}:ch));setSelectedChapterIds(new Set());setSelectionMode(false);setNotice(es?`${ids.length} capítulos actualizados en Suwayomi.`:`${ids.length} chapters updated in Suwayomi.`)}catch(e){setError(e instanceof Error?e.message:(es?'No se pudieron actualizar los capítulos':'Could not update chapters'))}finally{setBusy(false)}}
+ async function enqueueServerDownload(item:Row){const id=Number(item.id);if(!Number.isSafeInteger(id)||id<=0||item.isDownloaded)return;setBusy(true);setError('');try{await client.action('downloads.enqueue',{ids:[id]});setChapters(current=>current.map(ch=>Number(ch.id)===id?{...ch,serverQueued:true}:ch));setNotice(es?'Añadido a la cola de Suwayomi. Esta copia permanece en el servidor.':'Added to Suwayomi queue. This copy stays on the server.')}catch(e){setError(e instanceof Error?e.message:(es?'No se pudo poner en cola':'Could not queue chapter'))}finally{setBusy(false)}}
+ const prepared=useRef<{id:unknown;result:Awaited<ReturnType<typeof client.chapterPages>>}|null>(null)
+ async function prefetch(id:string,signal:AbortSignal){
+  try{
+   const result=await client.chapterPages(Number(id))
+   if(signal.aborted)return
+   prepared.current={id:Number(id),result}
+   const path=result.fetchChapterPages.pages[0]
+   if(path)await client.image(path,signal)
+  }catch{/* Open normally on demand. */}
+ }
+ const visible=useRef<{id:number;page:number;done:boolean}|null>(null)
+ const prefix='ohara.reader.pending.'+sourceScope+'.'
+ function readPending(id:number):typeof visible.current{
+  try{return JSON.parse(localStorage.getItem(prefix+id)||'null')}catch{return null}
+ }
+ const writes=useRef(Promise.resolve())
+ function send(id:number){
+  writes.current=writes.current.then(async()=>{
+   const value=readPending(id)
+   if(!value||!navigator.onLine)return
+   await client.saveProgress(id,value.page,value.done)
+   if(localStorage.getItem(prefix+id)===JSON.stringify(value))localStorage.removeItem(prefix+id)
+  }).catch(()=>setNotice('Progreso pendiente de sincronización.'))
+ }
+ useEffect(()=>{
+  const retry=()=>{if(ready&&navigator.onLine)for(const key of Object.keys(localStorage))if(key.startsWith(prefix))send(Number(key.slice(prefix.length)))}
+  retry()
+  window.addEventListener('online',retry)
+  const timer=setInterval(retry,45000)
+  return()=>{clearInterval(timer);window.removeEventListener('online',retry)}
+ },[prefix,ready])
+ const directResume=useRef(false)
+ async function openChapter(item:Row,direct=false){directResume.current=direct;setBusy(true);setOpeningChapterId(String(item.id));setError('');setNotice('');setOfflineOwner(current=>current||ensureOfflineOwner());try{const result=prepared.current&&prepared.current.id===item.id?prepared.current.result:await client.chapterPages(Number(item.id));const raw=result.fetchChapterPages?.pages;const paths=Array.isArray(raw)?raw.filter((path):path is string=>typeof path==='string'&&path.length>0):[];if(!paths.length)throw new Error(es?'La fuente no devolvió páginas para este capítulo. Puede tardar o no estar disponible.':'The source returned no pages for this chapter. It may still be loading or unavailable.');visible.current=null;const resume=readPending(Number(item.id))?.page??item.lastPageRead??0;setPages(paths);setChapter(item);setPageIndex(Math.min(paths.length-1,Math.max(0,Number(resume))));}catch(e){setError(!navigator.onLine?(es?'Este capítulo no está descargado. Conéctate para cargarlo o ábrelo desde Descargas.':'This chapter is not downloaded. Connect to load it or open it from Downloads.'):e instanceof Error?e.message:(es?'No se pudo abrir el capítulo':'Could not open chapter'))}finally{setBusy(false);setOpeningChapterId('')}}
+ const saveTimer=useRef(0)
+ function flush(){
+  clearTimeout(saveTimer.current)
+  if(visible.current)send(visible.current.id)
+ }
+ function record(pageIndex:number,done:boolean){
+  if(!chapter||!manga)return
+  const value={id:Number(chapter.id),page:pageIndex,done:Boolean(chapter.isRead)||done||Boolean(visible.current?.done)||Boolean(readPending(Number(chapter.id))?.done)}
+  if(!visible.current&&pageIndex===Number(chapter.lastPageRead)&&value.done===Boolean(chapter.isRead)&&chapter.lastReadAt){visible.current=value;return}
+  if(visible.current?.page===pageIndex&&visible.current.done===value.done)return
+  visible.current=value
+  try{localStorage.setItem(prefix+value.id,JSON.stringify(value))}catch{void client.saveProgress(value.id,pageIndex,value.done).catch(()=>setNotice('Error al guardar'))}
+  clearTimeout(saveTimer.current)
+  saveTimer.current=window.setTimeout(flush,350)
+  lastActivity.current++
+  const updated={...chapter,lastPageRead:pageIndex,pageCount:pages.length,isRead:value.done,lastReadAt:Date.now()}
+  const {id,title,sourceId:origin,thumbnailUrl,inLibrary,source,categories:cats}=manga
+  storeRecent([{id,title,sourceId:origin,thumbnailUrl,inLibrary,source,categories:cats,lastReadChapter:updated},...recent.filter(x=>x.id!==id)])
+  setManga(m=>m&&m.id===id?{...m,lastReadChapter:updated}:m)
+  setChapters(old=>old.map(c=>c.id===chapter.id?updated:c))
+ }
+ useEffect(()=>{
+  const hide=()=>{if(document.hidden)flush()}
+  document.addEventListener('visibilitychange',hide)
+  window.addEventListener('pagehide',flush)
+  return()=>{document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',flush);flush()}
+ },[])
+ const closeReader=()=>{flush();if(directResume.current){detailRequest.current++;setBusy(false);setManga(null)}setChapter(null);setPages([]);setPageIndex(0)};
+ useEffect(()=>{if(!chapter||!pages.length||!offlineOwner||!manga)return;let active=true;const id=chapterKey({ownerId:offlineOwner,provider:"suwayomi",serverId:server.url,sourceId:String(manga.sourceId||sourceId),workId:String(manga.id||""),chapterId:String(chapter.id)});void reconcileSuwayomiOfflineProgress(offlineOwner,id,server,client).then(result=>{if(!active)return;if(result==="conflict")setNotice(es?"Suwayomi tiene un avance más reciente; se conserva el cambio offline pendiente.":"Suwayomi has a newer position; the offline change remains pending.");else if(result==="pending")setNotice(es?"El avance aún no se confirma y permanece pendiente.":"Progress is not confirmed yet and remains pending.")}).catch(()=>{if(active)setNotice(es?"No se pudo confirmar el progreso; sigue pendiente para reintentar.":"Progress could not be confirmed and remains pending for retry.")});return()=>{active=false}},[chapter,pages.length,offlineOwner,manga,server,sourceId,client,es]);
+
+
+ const currentChapter=chapters.find(c=>c.id===(manga?.lastReadChapter as Row)?.id)||chapters.find(c=>c.id===(manga?.firstUnreadChapter as Row)?.id)||[...chapters].sort((a,b)=>Number(a.chapterNumber)-Number(b.chapterNumber)).find(c=>!c.isRead)||chapters.at(-1)
+ const selectedSource=sources.find(s=>s.id===sourceId);
+ const readerOptions=useMemo(()=>chapters.map(item=>({id:String(item.id),title:String(item.name||'Chapter '+item.chapterNumber),number:Number(item.chapterNumber)})).sort((a,b)=>a.number-b.number),[chapters])
+ if(chapter)return <ReaderShell onVisible={record} prefetch={prefetch} chapterNumber={chapter.chapterNumber==null?undefined:String(chapter.chapterNumber)} favorite={Boolean(chapter.isBookmarked??chapters.find(c=>c.id===chapter.id)?.isBookmarked)} onFavorite={()=>{const patch={isBookmarked:!(chapter.isBookmarked??chapters.find(c=>c.id===chapter.id)?.isBookmarked)};setChapter({...chapter,...patch});void updateChapterState(chapter,patch).then(ok=>{if(!ok)setChapter(c=>c?.id===chapter.id?chapter:c)})}} workKey={`suwayomi:${server.url}:${String(manga?.id||chapter.id)}`} title={String(chapter.name||`Chapter ${chapter.chapterNumber||''}`)} pageIndex={pageIndex} pageCount={pages.length} chapterOptions={readerOptions} chapterId={String(chapter.id)} onChapterSelect={id=>{const target=chapters.find(item=>String(item.id)===id);if(target){flush();void openChapter(target)}}} loadPage={(index,signal)=>client.image(pages[index],signal)} offlineIdentity={offlineOwner?{ownerId:offlineOwner,provider:"suwayomi",serverId:server.url,sourceId:String(manga?.sourceId||sourceId),workId:String(manga?.id||""),chapterId:String(chapter.id)}:undefined} onPageChange={setPageIndex} onClose={closeReader}/>
+ return <div className="min-h-screen bg-black text-white"><DesktopRail section={navSection|| (mode==='updates'?'updates':mode==='featured'||mode==='explore'?'explore':'home')}/><MobileNavigation section={navSection|| (mode==='updates'?'updates':mode==='featured'||mode==='explore'?'explore':'home')}/>
+ <main className={"or-content or-suwayomi-page or-suwayomi-page--"+mode+" w-full px-4 pb-10 py-7 sm:px-7 sm:py-9 lg:px-10"+(!manga?" or-suwayomi-page--catalog":"")}>{chapter===null&&manga&&<><section className="work-hero">
+ <SuwayomiImage client={client} path={imagePath(manga.thumbnailUrl,server.url)} alt="" className="work-banner"/>
+ <button className="work-back" aria-label="Atrás" onClick={()=>{detailRequest.current++;setBusy(false);setMenu('');setManga(null)}}><ArrowLeft size={19}/></button>
+ <div className="work-meta">
+ <SuwayomiImage client={client} path={imagePath(manga.thumbnailUrl,server.url)} alt={String(manga.title)} className="work-cover"/>
+ <div>
+ <div className="work-source">{String((manga.source as Row)?.name||sources.find(x=>String(x.id)===String(manga.sourceId))?.name||'Suwayomi')}</div>
+ <h1>{String(manga.title)}</h1>
+ {Boolean(manga.status)&&<small>{String(manga.status).replace('ONGOING','En publicación').replace('COMPLETED','Finalizado')}</small>}
+ {Boolean(manga.description)&&<p className={expandedDescription?'':'line-clamp-3'}>{String(manga.description).trim()}</p>}
+ {String(manga.description||'').length>72&&<button className="more-copy" aria-expanded={expandedDescription} onClick={()=>setExpandedDescription(v=>!v)}>{expandedDescription?'Ver menos':'Ver más ›'}</button>}
+ <div className="work-tags">{metadataValues(manga.genre).slice(0,4).map(g=><span key={g}>{g}</span>)}</div>
+ </div></div>
+ <div className="work-actions">
+ <button disabled={!currentChapter||busy} onClick={()=>currentChapter&&void openChapter(currentChapter)}><Play size={18} fill="currentColor"/><span>{manga.lastReadChapter?'Continuar leyendo':'Leer'}{currentChapter&&<small>{chapterText(currentChapter)}</small>}</span></button>
+ <button disabled={libraryBusy} aria-expanded={menu==='library'} onClick={()=>manga.inLibrary?setMenu(menu==='library'?'':'library'):void toggleLibrary()}><Library size={19}/>Biblioteca</button>
+ <button aria-pressed={isFavorite(manga)} disabled={busy} onClick={()=>void toggleFavorite(manga)}><Heart size={19} fill={isFavorite(manga)?'currentColor':'none'}/>Favorito</button>
+ </div>
+ {Boolean(manga.inLibrary)&&<a className="inline-flex min-h-12 items-center text-sm font-semibold text-red-300" href={`/?view=search&q=${encodeURIComponent(String(manga.title||''))}&from=${manga.id}`}>{es?'Cambiar de fuente':'Switch source'}</a>}
+ {notice&&<p role="status">{notice}</p>}</section>
+ {menu==='library'&&Boolean(manga.inLibrary)&&<section className="work-categories"><strong>Categorías</strong><div className="grid gap-1 border-t border-white/10 pt-2">{categories.map(category=>{const assigned=asRows((manga.categories as Row|undefined)?.nodes).some(c=>String(c.id)===category.id);return <label key={category.id} className="flex min-h-11 items-center gap-3 text-sm text-zinc-200"><input type="checkbox" checked={assigned} disabled={busy} onChange={async event=>{const add=event.target.checked;setBusy(true);try{await client.action('manga.categories',{id:Number(manga.id),patch:add?{addToCategories:[Number(category.id)]}:{removeFromCategories:[Number(category.id)]}});setManga(current=>current?{...current,categories:{nodes:add?[...asRows((current.categories as Row|undefined)?.nodes),{id:Number(category.id),name:category.name}]:asRows((current.categories as Row|undefined)?.nodes).filter(c=>String(c.id)!==category.id)}}:current)}catch(e){setError(e instanceof Error?e.message:'Could not update category')}finally{setBusy(false)}}} className="size-5 accent-red-500"/>{category.name}</label>})}</div><button onClick={()=>{if(confirm('¿Retirar esta obra de la biblioteca?')){setMenu('');void toggleLibrary()}}}>Retirar de biblioteca</button></section>}
+ <nav className="work-tabs"><button aria-pressed={!details} onClick={()=>setDetails(false)}><BookOpen size={17}/>Capítulos</button><button aria-pressed={details} onClick={()=>setDetails(true)}><Info size={17}/>Detalles</button></nav>
+ {details?<article className="my-4"><h2>{[authors(manga),manga.status].filter(Boolean).join(' · ')}</h2><p>{String(manga.description||'')}</p><p>{metadataValues(manga.genre).join(' · ')}</p></article>:
+ <section className="or-online-chapters work-list"><header className="chapter-tools"><strong>{chapters.length} capítulos</strong>
+ <button disabled={!chapters.length} aria-label="Descargar" onClick={()=>setMenu(menu==='download'?'':'download')}><Download/></button>
+ <button aria-label="Ordenar y filtrar" onClick={()=>setMenu(menu==='sort'?'':'sort')}><SlidersHorizontal/></button>
+ {(menu==='download'||menu==='sort')&&<button className="sheet-dismiss" aria-label="Cerrar panel" onClick={()=>setMenu('')}/>}
+ {menu==='download'&&<div><header>Descargar<button aria-label="Cerrar" onClick={()=>setMenu('')}>×</button></header><button onClick={()=>{setBatch('one');setMenu('')}}>Descargar capítulo</button><button onClick={()=>{setBatch('all');setMenu('')}}>Descargar todos</button></div>}
+ {menu==='sort'&&<div><header>Ordenar y filtrar<button aria-label="Cerrar" onClick={()=>setMenu('')}>×</button></header><section>{['Más recientes','Más antiguos'].map((v,i)=><button key={v} aria-pressed={order===Boolean(i)} onClick={()=>{setOrder(Boolean(i));setExplicitSort(true)}}>{v}</button>)}</section>{['Todos','No leídos','Leídos','Descargados'].map(v=><button key={v} aria-pressed={filter===v} onClick={()=>{setFilter(v);setLimit(40);setMenu('')}}>{v}</button>)}<button type="button" onClick={()=>{setMenu('');setSelectionMode(value=>!value);setSelectedChapterIds(new Set())}} className="min-h-11 px-3 text-sm text-zinc-300 hover:text-white">{selectionMode?(es?'Cancelar':'Cancel'):(es?'Seleccionar':'Select')}</button></div>}</header>{selectionMode&&chapters.length>0&&<div className="mb-3 flex flex-wrap items-center gap-2 border border-white/10 bg-white/[.025] p-3"><span className="mr-auto text-sm text-zinc-300">{selectedChapterIds.size} {es?'seleccionados':'selected'}</span><button type="button" onClick={()=>setSelectedChapterIds(new Set(chapters.slice(0,500).map(c=>String(c.id))))} disabled={busy||chapters.length===0} className="min-h-11 px-3 text-sm text-zinc-300 disabled:opacity-40">{es?'Seleccionar todos':'Select all'}</button><Button variant="secondary" size="md" disabled={busy||!selectedChapterIds.size} onClick={()=>void bulkUpdateChapterRead(true)}>{es?'Marcar leídos':'Mark read'}</Button><Button variant="ghost" size="md" disabled={busy||!selectedChapterIds.size} onClick={()=>void bulkUpdateChapterRead(false)}>{es?'Marcar sin leer':'Mark unread'}</Button></div>}{busy&&chapters.length===0&&<div role="status" className="mb-4 flex min-h-16 items-center gap-3 border border-white/10 bg-white/[.025] px-4 text-sm text-zinc-300"><LoaderCircle size={18} className="animate-spin text-red-400"/><span>{es?'Cargando capítulos desde la fuente. Algunas extensiones pueden tardar unos segundos…':'Loading chapters from the source. Some extensions may take a few seconds…'}</span></div>}{!busy&&chapters.length===0&&<div className="mb-4 border border-white/10 bg-white/[.025] p-4"><p className="text-sm text-zinc-300">{es?'Esta fuente no devolvió capítulos.':'This source did not return any chapters.'}</p><Button variant="ghost" size="md" disabled={busy} onClick={()=>void openManga(manga)} className="mt-2">{es?'Reintentar':'Retry'}</Button></div>}{batch&&offlineOwner&&chapters.length>0&&<details open className="or-batch-details mb-4"><summary>{es?"Descargar varios capítulos":"Download multiple chapters"}</summary><div className="mt-3"><OfflineChapterBatch key={batch} selectAll={true} provider="suwayomi" serverId={server.url} sourceId={String(manga.sourceId||sourceId)} workId={String(manga.id||'')} ownerId={offlineOwner} chapters={(batch==="one"&&currentChapter?[currentChapter]:chapters).map(c=>({id:String(c.id),title:String(c.name||`Chapter ${c.chapterNumber}`),pageCount:Number(c.pageCount||0)}))} prepare={async id=>{const result=await client.chapterPages(Number(id));const paths=result.fetchChapterPages?.pages||[];if(!paths.length)throw new Error(es?'El capítulo no tiene páginas disponibles':'This chapter has no pages');return{pageCount:paths.length,loadPage:(index:number)=>client.image(paths[index])}}} onOpen={id=>{const item=chapters.find(c=>String(c.id)===id);if(item)void openChapter(item)}}/></div></details>}<div className="grid gap-2">{shownChapters.map((c,index)=><div key={String(c.id)} className="chapter-row" data-current={currentChapter?.id===c.id}>{selectionMode&&<input type="checkbox" aria-label={(es?'Seleccionar capítulo ':'Select chapter ')+String(c.name||c.chapterNumber||'')} checked={selectedChapterIds.has(String(c.id))} disabled={busy} onChange={event=>setSelectedChapterIds(current=>{const next=new Set(current);if(event.target.checked){if(next.size<500)next.add(String(c.id))}else next.delete(String(c.id));return next})} className="ml-3 size-5 shrink-0 accent-red-500"/>}<button className="chapter-open" disabled={busy} onClick={()=>void openChapter(c)}>
+ <ChapterThumb id={chapterKey({ownerId:offlineOwner,provider:"suwayomi",serverId:server.url,sourceId:String(manga.sourceId||sourceId),workId:String(manga.id),chapterId:String(c.id)})} owner={offlineOwner} client={client} chapterId={Number(c.id)} firstPage={Number(c.pageCount)>0&&Number.isInteger(c.sourceOrder)?'/api/v1/manga/'+Number(manga.id)+'/chapter/'+Number(c.sourceOrder)+'/page/0':undefined} number={String(c.chapterNumber??index+1)}/>
+ <span><strong>{chapterText(c)}</strong><small>{String(c.name||'').replace(/^(?:#|cap[ií]tulo |cap\. )?\d+(?:\.\d+)?\s*[-:]\s*/i,'')}</small>
+ {(Number(c.lastPageRead)>0||c.isRead===true)&&percent(c)!=null&&<span className="reading-meter"><progress max={100} value={percent(c)??0}/>{percent(c)}%</span>}</span>
+ {openingChapterId===String(c.id)&&<LoaderCircle className="animate-spin"/>}</button>
+ {selectionMode&&<><button type="button" disabled={busy} onClick={()=>void updateChapterState(c,{isRead:!Boolean(c.isRead)})} aria-label={c.isRead?(es?'Marcar como sin leer':'Mark unread'):(es?'Marcar como leído':'Mark read')} title={c.isRead?(es?'Marcar como sin leer':'Mark unread'):(es?'Marcar como leído':'Mark read')} className={'grid min-h-11 min-w-11 shrink-0 place-items-center '+(c.isRead?'text-emerald-300':'text-zinc-500 hover:text-white')}><Check size={17}/></button></>}
+ {currentChapter?.id===c.id&&!selectionMode?<button aria-label="Leer capítulo" className="resume" onClick={()=>void openChapter(c)}><Play size={16} fill="white"/></button>:<button type="button" disabled={busy||Boolean(c.isDownloaded||c.serverQueued)} onClick={()=>void enqueueServerDownload(c)} aria-label={c.isDownloaded||c.serverQueued?(es?'Descargado en Suwayomi':'Downloaded on Suwayomi'):(es?'Descargar en servidor Suwayomi':'Download to Suwayomi server')} title={c.isDownloaded?(es?'En el servidor':'On server'):(es?'Cola de Suwayomi':'Suwayomi queue')} className="grid min-h-11 min-w-11 shrink-0 place-items-center text-zinc-500 hover:text-red-300 disabled:opacity-40"><Download size={17}/></button>}</div>)}</div>{filteredChapters.length>limit&&<button className="w-full py-4" onClick={()=>setLimit(n=>n+40)}>Mostrar más capítulos</button>}</section>}</>}
+ {!manga&&<>
+ {mode==='home'&&<Carousel client={client} url={server.url} open={item=>void openManga(item)} label="Mi biblioteca" items={items.filter(i=>i.thumbnailUrl).slice(0,5).map(i=>({...i,number:((recent.find(x=>x.id===i.id)?.lastReadChapter||i.lastReadChapter||i.firstUnreadChapter) as Row)?.chapterNumber}))}/>}
+
+
+ {['explore','favorites','history'].includes(mode)&&<><h1 className="editorial-title">Explorar</h1>
+ <nav className="explore-switch"><button aria-pressed={mode==='explore'&&exploreTab==='catalog'} onClick={()=>{if(mode==='explore'){setExploreTab('catalog');if(!sourceId)refreshSources(v=>v+1)}else location.assign('/?view=explore')}}><Library/>Catálogo</button>
+ <a href="/?view=favorites" aria-current={mode==='favorites'}><Heart/>Favoritos</a>
+ <a href="/?view=history" aria-current={mode==='history'}><Clock3/>Historial</a>
+ <button aria-pressed={mode==='explore'&&exploreTab==='sources'} onClick={()=>{if(mode==='explore')showSources();else location.assign('/?view=explore&tab=sources')}}><Layers/>Fuentes</button></nav></>}
+
+
+ {(mode==='home'||mode==='library')&&recent.length>0&&<section className="or-home-continue" aria-label={es?'Continuar leyendo':'Continue reading'}>
+  <div className="or-home-section-heading"><h2>{es?'Continuar leyendo':'Continue reading'}</h2></div>
+  <div className="or-home-continue__rail">{recent.slice(0,12).map(item=>{const last=item.lastReadChapter as Row;const progress=percent(last);return <button type="button" key={String(item.id)} onClick={()=>{void openManga(item);void openChapter(last,true)}} className="or-continue-card" aria-label={`${es?'Continuar leyendo':'Continue reading'} ${String(item.title||'')}`}>
+   <span className="or-continue-card__cover"><SuwayomiImage client={client} path={imagePath(item.thumbnailUrl,server.url)} alt={String(item.title||'Manga')} className="h-full w-full object-cover"/></span>
+   <span className="or-continue-card__copy"><span className="or-continue-card__title">{String(item.title||'')}</span><span className="or-continue-card__chapter">{last.chapterNumber!=null?'Cap. '+String(last.chapterNumber):String(last.name||'')}</span>{progress!==null&&<span className="or-continue-card__progress" role="progressbar" aria-label={es?'Progreso de lectura':'Reading progress'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}><span style={{width:`${progress}%`}}/></span>}<span className="or-continue-card__action">{es?'Seguir leyendo':'Continue reading'} <ChevronRight size={15}/></span></span>
+  </button>})}</div>
+ </section>}
+
+ {(mode==='home'||mode==='library')&&ready&&<section className="or-library-section" aria-label={es?'Mi biblioteca':'My library'}>
+  <div className="or-library-heading">{mode==='home'&&<a href="/?view=library" className="order-last p-3" aria-label="Abrir biblioteca"><ChevronRight/></a>}<h2>{activeCategory==='all'?(es?'Mi biblioteca':'My library'):(categories.find(x=>x.id===activeCategory)?.name||'')}</h2><span className="or-library-count">{visibleItems.length}{libraryTotal>visibleItems.length?' / '+libraryTotal:''}</span><SuwayomiCategoryManager compact client={client} categories={categories} onChanged={async()=>{const result=await client.categories();const next=asRows(result.categories?.nodes).map(x=>({id:String(x.id),name:String(x.name||''),isDefaultCategory:Boolean(x.isDefaultCategory)}));setCategories(next)}}/></div>
+  {mode==='library'&&categories.length>0&&<div className="or-library-categories" role="group" aria-label={es?'Categorías de biblioteca':'Library categories'}>
+   <button type="button" aria-pressed={activeCategory==='all'} onClick={()=>setActiveCategory('all')} className={'or-filter-chip '+(activeCategory==='all'?'is-active':'')}>{es?'Todo':'All'}</button>{categories.map(category=><button type="button" key={category.id} aria-pressed={activeCategory===category.id} onClick={()=>setActiveCategory(category.id)} className={'or-filter-chip '+(activeCategory===category.id?'is-active':'')}>{category.name}</button>)}
+  </div>}
+  {mode==='library'&&<form onSubmit={e=>e.preventDefault()} className="or-library-controls">
+   <Search size={17} className="or-library-controls__icon" aria-hidden="true"/>
+   <input ref={librarySearchRef} value={query} onChange={e=>setQuery(e.target.value)} placeholder={es?'Buscar en mi biblioteca':'Search my library'} aria-label={es?'Buscar en mi biblioteca':'Search my library'}/>
+   <label className="sr-only" htmlFor="library-sort">{es?'Ordenar biblioteca':'Sort library'}</label><select id="library-sort" value={sortMode} onChange={e=>setSortMode(e.target.value as typeof sortMode)}><option value="recent">{es?'Recientes':'Recent'}</option><option value="title">{es?'Título':'Title'}</option><option value="unread">{es?'Sin leer (cargados)':'Unread (loaded)'}</option></select>
+  </form>}
+ {mode==='library'&&<details><summary>Actualizar biblioteca</summary><SuwayomiUpdateManager client={client} onFinished={()=>void refreshLibraryAfterUpdate()}/></details>}</section>}
+ {mode==='featured'&&ready&&sourceList.length>0&&<div className="or-featured-source"><Flame size={16}/><span>{es?'Popular de':'Popular from'}</span><select aria-label={es?'Fuente de destacados':'Featured source'} value={sourceId} onChange={event=>{setItems([]);setSourceId(event.target.value)}}>{sourceList.map(source=><option key={source.id} value={source.id}>{source.displayName||source.name} · {source.lang.toUpperCase()}</option>)}</select></div>}
+ {mode==='creators'&&ready&&!creatorFilter&&<section className="or-creators-list"><div className="or-library-heading"><h2>{es?'De tu biblioteca':'From your library'}</h2><span className="or-library-count">{creatorEntries.length}</span></div>{creatorEntries.map(creator=><button type="button" key={creator.name} onClick={()=>setCreatorFilter(creator.name)} className="or-creator-row"><span className="or-creator-mark">{creator.name.slice(0,1).toUpperCase()}</span><span className="or-creator-name">{creator.name}</span><span className="or-creator-count">{creator.count} {es?'series':'series'}</span><ChevronRight size={17}/></button>)}{creatorEntries.length===0&&<p className="or-creator-empty">{es?'Suwayomi no ha devuelto autor o artista en los mangas cargados.':'Suwayomi has not returned author or artist metadata for loaded manga.'}</p>}</section>}
+ {mode==='favorites'&&ready&&<section className="or-library-section"><div className="or-library-heading"><h2>{es?'Favoritos':'Favorites'}</h2><span className="or-library-count">{visibleItems.length}</span></div></section>}
+ {mode==='history'&&ready&&<section className="or-library-section"><div className="or-library-heading"><h2>{es?'Historial':'History'}</h2><span className="or-library-count">{visibleItems.length}</span></div></section>}
+
+
+
+ {mode==='explore'&&exploreTab==='sources'&&<SuwayomiExtensionsSettings onChanged={()=>{setSourceId('');setSources([])}}/>}
+ {mode==='explore'&&exploreTab==='picker'&&ready&&<section className="or-source-directory"><button onClick={()=>setExploreTab('catalog')}>← Catálogo</button>
+   <div className="mb-5 flex flex-wrap items-center gap-3"><label className="flex min-h-12 min-w-0 flex-1 items-center gap-3 border-b border-white/20"><Search size={18} className="shrink-0 text-zinc-400"/><span className="sr-only">{es?'Buscar fuentes':'Search sources'}</span><input value={sourceSearch} onChange={e=>setSourceSearch(e.target.value)} placeholder={es?'Buscar fuente':'Search sources'} className="w-full bg-transparent py-3 text-base outline-none placeholder:text-zinc-500"/></label><select aria-label={es?'Filtrar fuentes por idioma':'Filter sources by language'} value={language} onChange={e=>setLanguage(e.target.value)} className="min-h-11 max-w-36 bg-[#202022] px-3 text-sm text-zinc-200"><option value="all">{es?'Todos los idiomas':'All languages'}</option>{Array.from(new Set(sources.map(x=>x.lang))).sort().map(v=><option key={v} value={v}>{v}</option>)}</select></div>
+
+
+
+
+
+
+
+    {sourceGroups.map(([lang,group])=><section key={lang} className="mb-8"><h2 className="or-section-heading flex items-center justify-between"><span>{lang.toLocaleUpperCase()}</span><span className="text-xs font-normal text-zinc-500">{group.length}</span></h2><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{group.map(source=><div key={source.id} className="or-source-row flex min-h-[72px] items-center gap-3 border border-white/10 bg-white/[.025] px-3"><button type="button" onClick={()=>selectSource(source.id)} className="flex min-w-0 flex-1 items-center gap-3 py-2 text-left"><SuwayomiImage client={client} path={imagePath(source.iconUrl,server.url)} alt={source.displayName||source.name} className="size-11 shrink-0 border border-white/10 text-base font-bold text-red-300"/><span className="min-w-0"><span className="block truncate text-base font-semibold">{source.displayName||source.name}</span><span className="mt-1 block text-xs text-zinc-500">{source.supportsLatest?(es?'Populares y novedades':'Popular and latest'):(es?'Catálogo y búsqueda':'Catalog and search')}</span></span></button><button type="button" onClick={()=>togglePinnedSource(source.id)} aria-pressed={pinnedSources.includes(source.id)} aria-label={pinnedSources.includes(source.id)?(es?'Quitar fuente fijada':'Unpin source'):(es?'Fijar fuente':'Pin source')} className="grid size-11 shrink-0 place-items-center text-xl text-zinc-400 hover:text-red-300">{pinnedSources.includes(source.id)?'★':'☆'}</button></div>)}</div></section>)}
+   {!sourceGroups.length&&<p className="py-12 text-center text-sm text-zinc-500">{es?'No hay fuentes que coincidan.':'No matching sources.'}</p>}
+
+
+ </section>}
+ {mode==='explore'&&exploreTab==='catalog'&&<div className="source-pick"><button onClick={()=>setExploreTab('picker')}><SuwayomiImage client={client} path={imagePath(selectedSource?.iconUrl,server.url)} alt="" className="size-8"/>{selectedSource?.displayName||selectedSource?.name||'Elegir fuente'} <ChevronRight/></button>{sourceFilters.length>0&&<button aria-label="Filtros" onClick={()=>setMenu(menu==='filters'?'':'filters')}><SlidersHorizontal/></button>}</div>}
+ {mode==='explore'&&exploreTab==='catalog'&&genres.length>0&&<div className="or-genres">{genres.length?['',...genres].map(g=><button key={g} aria-pressed={g===genre} onClick={()=>setGenre(g)}>{g||(es?'Todos':'All')}</button>):<p>{es?'Esta página del catálogo no incluye géneros.':'No genres supplied on this page.'}</p>}</div>}
+ {mode==='explore'&&exploreTab==='catalog'&&sourceId&&sourceFilters.length>0&&menu==='filters'&&<details open className="or-source-filters mb-5 border border-white/10 bg-white/[.02]"><summary className="min-h-12 cursor-pointer px-4 py-3 text-sm font-semibold">{es?'Filtros de esta fuente':'Filters for this source'}</summary><div className="grid gap-4 border-t border-white/10 p-4 sm:grid-cols-2 lg:grid-cols-3">{sourceFilters.map((filter,index)=><div key={index}>{renderSourceFilter(filter,index)}</div>)}</div><div className="flex flex-wrap justify-end gap-2 border-t border-white/10 p-3"><Button variant="ghost" size="md" disabled={!Object.keys(filterChanges).length} onClick={()=>{setFilterChanges({});void browse(kind,1,kind==='SEARCH'?query:'')}}>{es?'Restablecer':'Reset'}</Button><Button variant="primary" size="md" onClick={()=>void browse(kind,1,kind==='SEARCH'?query:'')}>{es?'Aplicar filtros':'Apply filters'}</Button></div></details>}
+ {mode==='explore'&&<a href="/?view=search" className="mb-3 flex min-h-12 items-center gap-2 border border-white/10 px-4 text-sm font-semibold"><Search size={18}/>{es?'Buscar en todas las fuentes':'Search all sources'}</a>}
+ {(mode==='explore'||mode==='featured')&&sourceId&&ready&&(mode==='featured'||exploreTab==='catalog')&&<div className="or-catalog-actions"><form onSubmit={e=>{e.preventDefault();void browse('SEARCH',1,query)}} className="or-catalog-search"><Search size={18} className="shrink-0 text-zinc-400"/><input autoFocus={location.search.includes("focus=search")} value={query} onChange={e=>setQuery(e.target.value)} placeholder={es?'Buscar manga':'Search manga'} aria-label={es?'Buscar manga en esta fuente':'Search manga in this source'}/><Button type="submit" variant="secondary" size="md">{es?'Buscar':'Search'}</Button></form><div className="or-catalog-tabs"><button aria-pressed={kind==='POPULAR'} onClick={()=>void browse('POPULAR',1,'')} className={'or-filter-chip '+(kind==='POPULAR'?'is-active':'')}>{es?'Populares':'Popular'}</button><button aria-pressed={kind==='LATEST'} disabled={!sourceList.find(s=>s.id===sourceId)?.supportsLatest||!!busy} title={!sourceList.find(s=>s.id===sourceId)?.supportsLatest?(es?'Esta fuente no ofrece novedades':'This source does not support latest updates'):undefined} onClick={()=>void browse('LATEST',1,'')} className={'or-filter-chip '+(kind==='LATEST'?'is-active':'')}>{es?'Novedades':'Latest'}</button></div></div>}
+
+ {mode==='updates'&&ready&&<>
+  <Today client={client} url={server.url} open={item=>void openManga(item)}/>
+
+ </>}
+ {mode==='featured'&&visibleItems.length>0&&<p className="or-source-order-note">{es?'Orden entregado por la lista de populares de Suwayomi; no representa un ranking global.':'Order is supplied by Suwayomi’s popular list; it is not a global ranking.'}</p>}
+
+ {busy&&<p role="status" aria-live="polite" className="flex items-center gap-2 py-5 text-sm text-zinc-400"><LoaderCircle size={16} className="animate-spin text-red-400"/>{openingChapterId?(es?'Preparando páginas; algunas fuentes tardan unos segundos…':'Preparing pages; some sources take a few seconds…'):(es?'Cargando…':'Loading…')}</p>}{error&&<div role="status" className="my-5 border-l-2 border-red-600 pl-3 text-xs text-red-200">{error}{!ready&&<ButtonLink href="/settings/servers" variant="ghost" size="sm" className="ml-2 underline">{es?'Abrir Ajustes':'Open Settings'}</ButtonLink>}</div>}{notice&&<p role="status" className="py-2 text-xs text-zinc-500">{notice}</p>}
+ {mode==='featured'&&(!busy||Boolean(openingChapterId))&&visibleItems.length>0&&<ol className="or-featured-list">{visibleItems.map((item,index)=><li key={String(item.id)}><span className="or-featured-rank">{index+1}</span><button type="button" onClick={()=>void openManga(item)} className="or-featured-item"><SuwayomiImage client={client} path={imagePath(item.thumbnailUrl,server.url)} alt={String(item.title||'Manga')} className="or-featured-cover"/><span className="or-featured-copy"><strong>{String(item.title||'')}</strong><span>{String(item.author||item.artist||sourceList.find(source=>source.id===String(item.sourceId||sourceId))?.displayName||sourceList.find(source=>source.id===sourceId)?.name||'')}</span>{Number(item.unreadCount)>0&&<small>{String(item.unreadCount)} {es?'capítulos sin leer':'unread chapters'}</small>}</span><ChevronRight size={18}/></button></li>)}</ol>}
+ {(mode!=='explore'||exploreTab==='catalog')&&(!busy||Boolean(openingChapterId))&&mode!=='featured'&&visibleItems.length>0&&<div className="or-suwayomi-grid grid grid-cols-2 gap-x-3 gap-y-6 min-[560px]:grid-cols-3 sm:gap-x-5 sm:gap-y-8 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">{visibleItems.map(item=><button key={String(item.id)} onClick={()=>void openManga(item)} className="or-cover-card group text-left"><div className="or-cover-frame relative aspect-[2/3] overflow-hidden bg-[#101216]"><SuwayomiImage client={client} path={imagePath(item.thumbnailUrl,server.url)} alt={String(item.title||'Manga')} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.035]"/>{isFavorite(item)&&<span className="or-card-favorite" aria-label={es?'Favorito':'Favorite'}><Heart size={13} fill="currentColor"/></span>}{Number(item.unreadCount)>0&&<span className="absolute right-2 top-2 min-w-8 border border-white/10 bg-black/85 px-2 py-1 text-center text-xs font-semibold text-white">{String(item.unreadCount)}</span>}</div><span className="or-cover-title mt-3 line-clamp-2 block text-sm font-semibold leading-snug text-zinc-100">{String(item.title||'')}</span>{mode==='history'&&<span className="history-copy">{chapterText(item.lastReadChapter as Row)} · {activityDate(item.lastReadChapter as Row)}{percent(item.lastReadChapter as Row)!=null&&<span className="reading-meter"><progress max={100} value={percent(item.lastReadChapter as Row)??0}/>{percent(item.lastReadChapter as Row)}%</span>}</span>}{mode==='updates'&&Boolean(item.recentChapter)&&<span className="mt-1 block truncate text-xs text-red-300">{String(((item.recentChapter as Row).name)||'')}</span>}</button>)}</div>}{mode!=='updates'&&(mode!=='explore'||exploreTab==='catalog')&&!busy&&ready&&(!items.length||(((mode==='library'||mode==='home'||mode==='favorites'||mode==='history'||(mode==='creators'&&Boolean(creatorFilter)))&&!visibleItems.length)))&&<p className="py-16 text-center text-sm text-zinc-500">{mode==='library'?(es?'No hay mangas en la biblioteca de Suwayomi.':'No manga in the Suwayomi library.'):mode==='favorites'?(es?'Todavía no hay favoritos.':'No favorites yet.'):mode==='history'?(es?'Aún no hay lecturas recientes.':'No recent reading yet.'):mode==='creators'?(es?'No hay series de este creador en los mangas cargados.':'No loaded manga for this creator.'):(es?'No se encontraron mangas en esta página.':'No manga found on this page.')}</p>}
+ {(mode==='explore'||mode==='featured')&&sourceId&&(mode!=='explore'||exploreTab==='catalog')&&(hasNext||page>1)&&<div className="flex justify-center gap-3 py-8"><Button variant="ghost" size="sm" disabled={page<=1||busy} onClick={()=>void browse(kind,page-1)}>{es?'Anterior':'Previous'}</Button><span className="py-2 text-xs text-zinc-500">{page}</span><Button variant="ghost" size="sm" disabled={busy||!hasNext} onClick={()=>void browse(kind,page+1)}>{es?'Siguiente':'Next'}</Button></div>}
+ {(mode==='home'||mode==='library'||mode==='history'||mode==='favorites'||mode==='creators')&&libraryHasNext&&<div className="flex justify-center py-8"><Button variant="secondary" size="md" disabled={busy} onClick={()=>void loadMoreLibrary()}>{es?'Cargar más':'Load more'}</Button></div>}
+ </>}
+ </main></div>
+}
+
+const thumbQueues=[Promise.resolve(),Promise.resolve()]
+let nextThumb=0
+function ChapterThumb({id,owner,number,client,chapterId,firstPage}:{firstPage?:string;id:string;owner:string;number:string;client:SuwayomiClient;chapterId:number}){
+ const target=useRef<HTMLSpanElement>(null)
+ const [image,setImage]=useState('')
+ useEffect(()=>{
+  let stopped=false,url=''
+  setImage('')
+  if(!target.current||!owner)return
+  const io=new IntersectionObserver(([entry])=>{
+   if(!entry.isIntersecting)return
+   io.disconnect()
+   const show=(blob:Blob)=>{if(!stopped){url=URL.createObjectURL(blob);setImage(url)}}
+   const key='thumb:'+id
+   void cached<Blob>(key).then(hit=>{
+    if(stopped)return
+    if(hit)return show(hit)
+    const slot=nextThumb++%thumbQueues.length
+    thumbQueues[slot]=thumbQueues[slot].then(async()=>{
+     if(stopped||!target.current)return
+     if(target.current.getBoundingClientRect().bottom<0||target.current.getBoundingClientRect().top>innerHeight){io.observe(target.current);return}
+     let blob=await loadOfflinePage(id,0,owner).catch(()=>null)
+     if(!blob&&!stopped&&navigator.onLine){
+      const path=firstPage||(await client.chapterPages(chapterId)).fetchChapterPages.pages[0]
+      if(path&&!stopped)blob=await client.image(path)
+     }
+     if(!blob||stopped)return
+     const bitmap=await createImageBitmap(blob)
+     const canvas=document.createElement('canvas')
+     canvas.width=160;canvas.height=96
+     const scale=Math.max(160/bitmap.width,96/bitmap.height)
+     canvas.getContext('2d')?.drawImage(bitmap,(160-bitmap.width*scale)/2,(96-bitmap.height*scale)*.27,bitmap.width*scale,bitmap.height*scale)
+     bitmap.close()
+     canvas.toBlob(b=>{if(b){void remember(key,b);show(b)}},'image/jpeg',.78)
+    }).catch(()=>undefined)
+   })
+  })
+  io.observe(target.current)
+  return ()=>{stopped=true;io.disconnect();if(url)URL.revokeObjectURL(url)}
+ },[id,owner,client,chapterId,firstPage])
+ return <span className="chapter-thumb" ref={target}>{image?<img className="size-10 object-cover" alt="" src={image}/>:number}</span>
+}

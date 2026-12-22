@@ -1,0 +1,10 @@
+import type { SuwayomiServer } from '@/services/suwayomi/servers';
+export type SuwayomiCatalogState={version:1;favorites:string[];preserved:Record<string,unknown>};
+const STORE_PREFIX='ohara.unified-catalog.v1';
+export function providerRefKey(ref:{provider:'suwayomi';serverId:string;sourceId:string;itemId:string}):string{return 'suwayomi:'+encodeURIComponent(ref.serverId)+':'+encodeURIComponent(ref.sourceId)+':'+encodeURIComponent(ref.itemId)}
+export function parseSuwayomiProviderRefKey(key:string,serverId:string):{sourceId:string;itemId:string}|null{const parts=key.split(':');if(parts.length!==4||parts[0]!=='suwayomi')return null;try{const decodedServer=decodeURIComponent(parts[1]),sourceId=decodeURIComponent(parts[2]),itemId=decodeURIComponent(parts[3]);return decodedServer===serverId&&sourceId&&itemId?{sourceId,itemId}:null}catch{return null}}
+export function normalizeSuwayomiRecord(server:SuwayomiServer,item:Record<string,unknown>){const source=item.source&&typeof item.source==='object'?item.source as Record<string,unknown>:{};return{ref:{provider:'suwayomi' as const,serverId:server.id,sourceId:String(item.sourceId??source.id??''),itemId:String(item.id??'')}}}
+export function newCatalogState():SuwayomiCatalogState{return{version:1,favorites:[],preserved:{}}}
+function readKey(key:string):SuwayomiCatalogState{try{const raw=JSON.parse(localStorage.getItem(key)||'null');if(!raw||typeof raw!=='object'||raw.version!==1)return newCatalogState();return{version:1,favorites:Array.isArray(raw.favorites)?raw.favorites.filter((x:unknown):x is string=>typeof x==='string'):[],preserved:raw as Record<string,unknown>}}catch{return newCatalogState()}}
+export function loadCatalogState(scope:string):SuwayomiCatalogState{return readKey(STORE_PREFIX+':'+scope)}
+export function saveCatalogState(scope:string,state:SuwayomiCatalogState):void{if(!scope||scope.length>700)throw new Error('Catalog account scope is invalid');localStorage.setItem(STORE_PREFIX+':'+scope,JSON.stringify({...state.preserved,version:1,favorites:state.favorites}))}
