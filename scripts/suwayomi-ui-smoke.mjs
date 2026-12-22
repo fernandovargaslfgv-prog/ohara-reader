@@ -14,7 +14,7 @@ try {
   }
   if (!ready) throw new Error('Production preview failed to start');
   browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'es-ES' });
   await context.addInitScript(() => localStorage.setItem('ohara-reader.suwayomi-servers.v1', JSON.stringify([{ id: 'suwayomi-ui-fixture', name: 'Fixture Suwayomi', url: 'https://suwayomi.fixture.invalid' }])));
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lWQAAAAASUVORK5CYII=', 'base64');
   const browsePayloads = [];

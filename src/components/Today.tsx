@@ -1,5 +1,6 @@
+import { tr } from '@/i18n';
 import {useEffect,useRef,useState} from 'react'
-import {invoke,isTauri} from '@tauri-apps/api/core'
+import {invoke,isTauri} from "@/services/native"
 import {ChevronRight,RefreshCw} from 'lucide-react'
 import type {SuwayomiClient} from '@/services/suwayomi/client'
 import SuwayomiImage from './SuwayomiImage'
@@ -94,7 +95,7 @@ export function DiscoverySession({client,url}:Pick<Props,'client'|'url'>){
    try{
     const sources=(await client.sources()).sources.nodes.filter(s=>s.supportsLatest&&/^\d+$/.test(String(s.id))&&!/^local source$/i.test(String(s.name)))
     if(stopped)return
-    if(!sources.length)setError('Ninguna fuente ofrece novedades recientes.')
+    if(!sources.length)setError(tr('Ninguna fuente ofrece novedades recientes.','No source offers recent updates.'))
     const ids=new Set(sources.map(s=>String(s.id)))
     index.hits=index.hits.filter(h=>ids.has(String(h.manga.sourceId)))
     publish()
@@ -123,13 +124,13 @@ export function DiscoverySession({client,url}:Pick<Props,'client'|'url'>){
       c.errors=0;c.next=Date.now()+3600000
      }catch{
       c.next=Date.now()+Math.min(21600000,300000*2**Math.min(c.errors++,7))
-      if(!stopped)setError('Alguna fuente no respondió. Se reintentará más tarde.')
+      if(!stopped)setError(tr('Alguna fuente no respondió. Se reintentará más tarde.','A source did not answer. It will be retried later.'))
      }
      publish();localStorage.setItem(key,JSON.stringify(index))
      await new Promise(resolve=>setTimeout(resolve,1500))
     }}
     await Promise.all(Array.from({length:3},worker))
-   }catch{if(!stopped)setError('No se pudieron actualizar las novedades. Comprueba la conexión.')}
+   }catch{if(!stopped)setError(tr('No se pudieron actualizar las novedades. Comprueba la conexión.','Could not check for updates. Check your connection.'))}
    finally{running.delete(key);if(!stopped){setBusy(false);window.clearTimeout(timer);const next=Math.min(Date.now()+3600000,...Object.values(index.sources).map(c=>c.next).filter(t=>t>Date.now()));timer=window.setTimeout(run,Math.max(30000,next-Date.now()))}}
   }
   function resume(){publish();void run()}
@@ -151,11 +152,11 @@ export default function Today({client,url,open}:Props){
   return()=>window.removeEventListener('ohara:news',update)
  },[url])
  const today=new Date().setHours(0,0,0,0)
- const rows=list.map(h=>({...h.manga,day:h.time>=today?'Hoy':'Ayer',number:Number(h.chapter.chapterNumber)>=0?h.chapter.chapterNumber:undefined}))
+ const rows=list.map(h=>({...h.manga,day:h.time>=today?tr('Hoy','Today'):tr('Ayer','Yesterday'),number:Number(h.chapter.chapterNumber)>=0?h.chapter.chapterNumber:undefined}))
  const n=rows.length<=4?1:Math.min(4,rows.length-3)
- return <section className="today"><header><h1>Novedades</h1><button aria-label="Actualizar novedades" disabled={busy} onClick={()=>window.dispatchEvent(new Event('ohara:refresh'))}><RefreshCw className={busy?'animate-spin':''}/></button></header>
- <Carousel {...{client,url,open}} items={rows.slice(0,n)} label="Hoy"/>
+ return <section className="today"><header><h1>{tr('Novedades','Updates')}</h1><button aria-label={tr('Actualizar novedades','Refresh updates')} disabled={busy} onClick={()=>window.dispatchEvent(new Event('ohara:refresh'))}><RefreshCw className={busy?'animate-spin':''}/></button></header>
+ <Carousel {...{client,url,open}} items={rows.slice(0,n)} label={tr('Hoy','Today')}/>
  <div className="today-grid">{list.slice(n).map(h=><button key={String(h.manga.sourceId)+':'+h.manga.id} onClick={()=>open(h.manga)}>
- <SuwayomiImage client={client} path={path(h.manga,url)} alt="" className="hero-art"/><strong>{String(h.manga.title)}</strong>{h.chapter.chapterNumber!=null&&Number(h.chapter.chapterNumber)>=0&&<b>{h.time<today?'Ayer · ':''}Cap. {String(h.chapter.chapterNumber)}</b>}</button>)}</div>
- {!list.length&&<p role="status">{busy?'Buscando publicaciones recientes…':'No hay publicaciones confirmadas de hoy ni de ayer.'}</p>}{error&&<p role="alert">{error}</p>}</section>
+ <SuwayomiImage client={client} path={path(h.manga,url)} alt="" className="hero-art"/><strong>{String(h.manga.title)}</strong>{h.chapter.chapterNumber!=null&&Number(h.chapter.chapterNumber)>=0&&<b>{h.time<today?tr('Ayer · ','Yesterday · '):''}Cap. {String(h.chapter.chapterNumber)}</b>}</button>)}</div>
+ {!list.length&&<p role="status">{busy?tr('Buscando publicaciones recientes…','Looking for recent releases…'):tr('No hay publicaciones confirmadas de hoy ni de ayer.','No confirmed releases from today or yesterday.')}</p>}{error&&<p role="alert">{error}</p>}</section>
 }

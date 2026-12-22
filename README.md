@@ -29,7 +29,7 @@ To update, install the newer APK over the current one. Your settings and downloa
 
 ## First setup
 
-The app starts in Spanish. To switch, open **Ajustes (gear icon) → Idioma → English**. Some screens are not translated yet and still show Spanish text.
+The app follows your phone language (English or Spanish). You can change it in **Settings → Language**.
 
 1. Open **Settings → Server** and add your server.
 2. Enter its address, for example `http://192.168.1.10:4567` on your home network or `https://suwayomi.example.com` from outside.
@@ -43,8 +43,8 @@ If your server is reachable from the internet, use `https` and a long password. 
 |---|---|
 | Add sources | **Settings → Sources and extensions** (add a repository, then install extensions) |
 | Browse one source | **Explore** |
-| Search every source | **Explore → Buscar en todas las fuentes** (Search all sources) |
-| Save a title | Open it and tap **Biblioteca** (Library) |
+| Search every source | **Explore → Search all sources** |
+| Save a title | Open it and tap **Library** |
 | Download several chapters | Open a title and choose **Download multiple chapters** |
 | Change source | Open a title in your library and tap **Switch source** |
 | Read downloads offline | **Downloads** |

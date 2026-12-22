@@ -1,6 +1,6 @@
 {
   "name": "ohara-reader",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "license": "MPL-2.0",
   "scripts": {
@@ -13,7 +13,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "test:catalog": "node --test scripts/suwayomi-catalog.test.mjs",
-    "test:pacing": "node --test scripts/download-pacing.test.mjs scripts/migrate.test.mjs",
+    "test:pacing": "node --test scripts/download-pacing.test.mjs scripts/migrate.test.mjs scripts/native-errors.test.mjs",
     "test:offline": "node scripts/offline-storage-regression.mjs",
     "test:offline:shell": "node scripts/offline-shell-regression.mjs",
     "test:catalog:search": "node --test scripts/catalog-search.test.mjs",

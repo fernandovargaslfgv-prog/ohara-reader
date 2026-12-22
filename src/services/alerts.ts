@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@/services/native";
 
 type Bridge = { schedule: (enabled: boolean) => void; checkNow: () => void };
 const bridge = () => (window as unknown as { OharaReaderAlerts?: Bridge }).OharaReaderAlerts;

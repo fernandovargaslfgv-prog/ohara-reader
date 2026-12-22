@@ -1,5 +1,6 @@
+import { tr } from '@/i18n';
 import { cached as readMedia, remember } from './deviceCache'
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from "@/services/native";
 import { normalizeSuwayomiUrl } from './servers';
 import type { SuwayomiServer } from './servers';
 export type LibrarySort = 'recent' | 'title' | 'unread';
@@ -75,7 +76,7 @@ async function json<T>(response: Response): Promise<T> {
     } catch { /* use the stable status message */ }
     throw new Error(message);
   }
-  try { return JSON.parse(body) as T; } catch { throw new Error('Suwayomi devolvió una respuesta no válida'); }
+  try { return JSON.parse(body) as T; } catch { throw new Error(tr('Suwayomi devolvió una respuesta no válida','Suwayomi returned an invalid response')); }
 }
 export class SuwayomiClient {
   constructor(private server: SuwayomiServer) {}
@@ -87,7 +88,7 @@ export class SuwayomiClient {
     return singleFlight(`status:${normalizeSuwayomiUrl(this.server.url)}`,async()=>{
       if (isTauri()) { const data=await this.graphql<SuwayomiAbout>('query { aboutServer { version name buildType } }'); return {connected:true,serverUrl:this.server.url,version:data.aboutServer.version}; }
       const data = await json<SuwayomiConnection>(await fetch(`/api/suwayomi/auth?serverUrl=${encodeURIComponent(this.server.url)}`, { credentials: 'same-origin', cache: 'no-store' }));
-      if (normalizeSuwayomiUrl(data.serverUrl) !== normalizeSuwayomiUrl(this.server.url)) throw new Error('La sesión web pertenece a otro servidor Suwayomi');
+      if (normalizeSuwayomiUrl(data.serverUrl) !== normalizeSuwayomiUrl(this.server.url)) throw new Error(tr('La sesión web pertenece a otro servidor Suwayomi','The web session belongs to another Suwayomi server'));
       return data;
     });
   }

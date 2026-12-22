@@ -54,7 +54,7 @@ class DownloadService : Service() {
       val manager = context.getSystemService(NotificationManager::class.java)
       if (Build.VERSION.SDK_INT >= 26) {
         manager.createNotificationChannel(
-          NotificationChannel(CHANNEL, "Descargas", NotificationManager.IMPORTANCE_LOW)
+          NotificationChannel(CHANNEL, tr("Descargas", "Downloads"), NotificationManager.IMPORTANCE_LOW)
         )
       }
       val open = PendingIntent.getActivity(

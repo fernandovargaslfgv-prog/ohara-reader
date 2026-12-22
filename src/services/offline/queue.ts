@@ -1,4 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { tr as text } from "@/i18n";
+import { invoke, isTauri } from "@/services/native";
 import type { SuwayomiClient } from "@/services/suwayomi/client";
 import { MAX_FAILURES_IN_A_ROW, PACES, RETRY_BASE_MS, pauseAfter } from "@/services/offline/pacing";
 import { beginOfflineChapter, currentOfflineOwner, failOfflineChapter, finishOfflineChapter, getOfflineChapter, listOfflineJobs, putOfflinePage, saveOfflineJob, type OfflineDownloadJob } from "@/services/offline/storage";
@@ -11,8 +12,6 @@ const bridge=()=>(window as unknown as {OharaReaderDownloads?:Bridge}).OharaRead
 const WIFI_KEY="ohara.downloads.wifiOnly";
 export const wifiOnly=()=>localStorage.getItem(WIFI_KEY)==="1";
 export const setWifiOnly=(value:boolean)=>localStorage.setItem(WIFI_KEY,value?"1":"0");
-const english=()=>{const choice=localStorage.getItem("ohara.language");return choice==="en"||(choice==="system"&&!navigator.language.startsWith("es"))};
-const text=(es:string,en:string)=>english()?en:es;
 // Android throttles web timers in the background; the native timer keeps the pace there.
 const sleep=(ms:number)=>isTauri()?invoke<void>("wait_ms",{ms:Math.round(ms)}):new Promise<void>(resolve=>setTimeout(resolve,ms));
 

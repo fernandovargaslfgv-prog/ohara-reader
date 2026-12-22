@@ -1,3 +1,4 @@
+import { tr } from '@/i18n';
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { I18nProvider } from '@/i18n';
 import {DiscoverySession} from './components/Today'
@@ -44,5 +45,5 @@ function AppRoutes() {
  const mode:'home'|'explore'|'updates'|'library'|'favorites'|'history'|'featured'|'creators'=view==='favorites'?'favorites':view==='history'?'history':view==='library'?'library':view==='featured'?'featured':view==='creators'?'creators':view==='explore'?'explore':view==='updates'?'updates':'home';
  return <>{session}<SuwayomiExplore key={route} server={server} mode={mode} navSection={section}/></>;
 }
-function ServerOnboarding(){return <main className="min-h-screen bg-black px-6 pb-24 pt-[max(3rem,env(safe-area-inset-top))] text-white"><div className="mx-auto max-w-xl"><p className="text-xs font-bold uppercase tracking-[.2em] text-red-400">OHARA READER</p><h1 className="mt-3 text-3xl font-bold">Conecta tu biblioteca</h1><p className="mt-3 text-base leading-7 text-zinc-400">Añade un servidor Suwayomi para explorar fuentes, buscar manga y leer capítulos.</p><ButtonLink className="mt-6" href="/settings/servers" variant="primary" size="lg">Configurar Suwayomi</ButtonLink></div><MobileNavigation section="home"/></main>}
+function ServerOnboarding(){return <main className="min-h-screen bg-black px-6 pb-24 pt-[max(3rem,env(safe-area-inset-top))] text-white"><div className="mx-auto max-w-xl"><p className="text-xs font-bold uppercase tracking-[.2em] text-red-400">OHARA READER</p><h1 className="mt-3 text-3xl font-bold">{tr('Conecta tu biblioteca','Connect your library')}</h1><p className="mt-3 text-base leading-7 text-zinc-400">{tr('Añade un servidor Suwayomi para explorar fuentes, buscar manga y leer capítulos.','Add a Suwayomi server to browse sources, search manga and read chapters.')}</p><ButtonLink className="mt-6" href="/settings/servers" variant="primary" size="lg">{tr('Configurar Suwayomi','Set up Suwayomi')}</ButtonLink></div><MobileNavigation section="home"/></main>}
 export default function App(){return <I18nProvider><AppRoutes/></I18nProvider>}

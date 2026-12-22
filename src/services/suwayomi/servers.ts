@@ -1,8 +1,9 @@
+import { tr } from '@/i18n';
 export type SuwayomiServer = { id: string; name: string; url: string };
 const KEY = 'ohara-reader.suwayomi-servers.v1';
 export function normalizeSuwayomiUrl(input: string): string {
   const url = new URL(input.trim());
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('URL de Suwayomi no válida');
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error(tr('URL de Suwayomi no válida','Invalid Suwayomi URL'));
   url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/home$/i, '');
   return url.toString().replace(/\/$/, '');
 }

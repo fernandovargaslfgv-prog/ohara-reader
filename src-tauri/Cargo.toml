@@ -1,6 +1,6 @@
 [package]
 name = "ohara-reader"
-version = "1.0.0"
+version = "1.0.1"
 description = "Ohara Reader"
 authors = ["Ohara Reader contributors"]
 license = "MPL-2.0"

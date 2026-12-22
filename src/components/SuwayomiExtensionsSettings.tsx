@@ -1,3 +1,4 @@
+import { tr } from '@/i18n';
 import {
   useCallback,
   memo,
@@ -73,7 +74,7 @@ export default function SuwayomiExtensionsSettings({
   const servers = useMemo(loadSuwayomiServers, []);
   const [id, select] = useState(servers[0]?.id);
   const server = servers.find((s) => s.id === id);
-  if (!server) return <p>Configura Suwayomi en Ajustes.</p>;
+  if (!server) return <p>{tr('Configura Suwayomi en Ajustes.','Set up Suwayomi in Settings.')}</p>;
   return (
     <>
       {servers.length > 1 && (
@@ -591,7 +592,7 @@ function Manager({
               catalog?.find((x) => x.pkgName === id)?.name}{" "}
             · {v.detail}
             <button
-              aria-label="Cerrar"
+              aria-label={tr('Cerrar','Close')}
               onClick={() =>
                 setTasks((old) => {
                   const next = { ...old };
@@ -746,7 +747,7 @@ function Manager({
         }}
       >
         <div>
-          <button className="os-close" aria-label="Cerrar" onClick={dismiss}>
+          <button className="os-close" aria-label={tr('Cerrar','Close')} onClick={dismiss}>
             <X />
           </button>
           {menu && (

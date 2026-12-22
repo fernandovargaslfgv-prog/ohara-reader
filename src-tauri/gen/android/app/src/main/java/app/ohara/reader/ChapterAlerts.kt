@@ -30,7 +30,7 @@ class ChapterAlertsWorker(context: Context, params: WorkerParameters) : Worker(c
       lookForNews(manual)
       Result.success()
     } catch (_: Exception) {
-      if (manual) notify("No se pudo consultar tu servidor", "Abre la app e inténtalo de nuevo.")
+      if (manual) notify(tr("No se pudo consultar tu servidor", "Could not check your server"), tr("Abre la app e inténtalo de nuevo.", "Open the app and try again."))
       if (manual) Result.failure() else Result.success()
     }
   }
@@ -76,9 +76,9 @@ class ChapterAlertsWorker(context: Context, params: WorkerParameters) : Worker(c
     if (fresh.isNotEmpty()) {
       val total = fresh.values.sum()
       val lines = fresh.entries.joinToString("\n") { "${it.key} · ${it.value}" }
-      notify(if (total == 1) "1 capítulo nuevo" else "$total capítulos nuevos", lines)
+      notify(if (total == 1) tr("1 capítulo nuevo", "1 new chapter") else tr("$total capítulos nuevos", "$total new chapters"), lines)
     } else if (manual) {
-      notify("No hay capítulos nuevos", "Los avisos funcionan.")
+      notify(tr("No hay capítulos nuevos", "No new chapters"), tr("Los avisos funcionan.", "Alerts are working."))
     }
   }
 
@@ -106,7 +106,7 @@ class ChapterAlertsWorker(context: Context, params: WorkerParameters) : Worker(c
     val manager = applicationContext.getSystemService(NotificationManager::class.java)
     if (Build.VERSION.SDK_INT >= 26) {
       manager.createNotificationChannel(
-        NotificationChannel(CHANNEL, "Capítulos nuevos", NotificationManager.IMPORTANCE_DEFAULT)
+        NotificationChannel(CHANNEL, tr("Capítulos nuevos", "New chapters"), NotificationManager.IMPORTANCE_DEFAULT)
       )
     }
     val open = PendingIntent.getActivity(

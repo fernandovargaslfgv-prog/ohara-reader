@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@/services/native";
 export type OfflineProvider = "suwayomi" | "local";
 export type OfflineJobStatus = "queued" | "downloading" | "paused" | "complete" | "failed" | "cancelled";
 export type OfflineDownloadJob = { id:string; ownerId:string; provider:OfflineProvider; serverId:string; sourceId:string; workId:string; chapterId:string; title:string; pageCount:number|null; completedPages:number; status:OfflineJobStatus; error?:string; createdAt:string; updatedAt:string };

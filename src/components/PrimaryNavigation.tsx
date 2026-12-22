@@ -13,7 +13,7 @@ export function DesktopRail({ section }: { section: Section }) {
   const { t, locale } = useI18n();
   return <header className="or-site-header">
     <div className="or-site-header__inner">
-      <a href="/?view=home" className="or-site-brand" aria-label="Ohara Reader · Inicio">
+      <a href="/?view=home" className="or-site-brand" aria-label="Ohara Reader">
         <img className="or-site-logo" src="/ohara-logo.svg" alt="" width="32" height="32"/>
         <span className="or-site-brand__name">OHARA<span>READER</span></span>
       </a>

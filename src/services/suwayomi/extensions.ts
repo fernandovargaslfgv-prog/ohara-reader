@@ -1,3 +1,4 @@
+import { tr } from '@/i18n';
 import type { SuwayomiClient } from "./client";
 export type Source = {
   id: string;
@@ -79,7 +80,7 @@ export async function list<T extends Extension | Store>(
     signal?.throwIfAborted();
     rows.push(...items.nodes);
     if (rows.length >= items.totalCount) return rows;
-    if (!items.nodes.length) throw Error("Catálogo incompleto");
+    if (!items.nodes.length) throw Error(tr('Catálogo incompleto','Incomplete catalog'));
   }
 }
 export async function operate(
@@ -119,7 +120,7 @@ export async function operate(
     )
       return current;
   }
-  throw failure || Error("Suwayomi no confirmó el cambio");
+  throw failure || Error(tr('Suwayomi no confirmó el cambio','Suwayomi did not confirm the change'));
 }
 export const preferenceFields = {
   CheckBoxPreference: "checkBoxState",
