@@ -22,3 +22,6 @@
 # Keep the app classes: the WebView bridge and Rust call them by name.
 -keep class app.ohara.reader.** { *; }
 -keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
+# WorkManager builds these by reflection; without their constructors the app crashes on launch.
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class * extends androidx.work.InputMerger { <init>(); }
