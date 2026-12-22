@@ -2,6 +2,10 @@
 
 Cliente para Android de [Suwayomi Server](https://github.com/Suwayomi/Suwayomi-Server). Necesitas tu propio servidor: la app no incluye contenido, fuentes ni extensiones.
 
+## Descargar
+
+Baja la última APK (Android ARM64) desde [Releases](https://github.com/fernandovargaslfgv-prog/ohara-reader/releases/latest).
+
 ## Funciones
 
 - Biblioteca, categorías, historial y lector configurable.
