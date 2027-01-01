@@ -36,6 +36,7 @@ export const NATIVE_ERRORS: Record<string, string> = {
   "Preferencias personales no validas": "Invalid personal preferences",
   "Ajustes del servidor no validos": "Invalid server settings",
   "Cambio de capitulo no valido": "Invalid chapter change",
+  "Seguimiento no válido": "Invalid tracking change",
   "Accion Suwayomi no permitida": "Suwayomi action not allowed",
   "Identificador de extensión no válido": "Invalid extension id",
   "Operación de extensión no válida": "Invalid extension operation",
@@ -52,6 +53,7 @@ export const NATIVE_ERRORS: Record<string, string> = {
   "Imagen de Suwayomi no válida o demasiado grande": "Invalid or oversized image",
   "Consulta GraphQL no válida": "Invalid query",
   "No se pudo conectar con Suwayomi": "Could not connect to Suwayomi",
+  "La fuente tardó demasiado en responder": "The source took too long to answer",
   "Suwayomi intentó redirigir la conexión; se ha bloqueado por seguridad": "Suwayomi tried to redirect the connection; blocked for safety",
   "Respuesta de Suwayomi incompleta": "Incomplete response from Suwayomi",
   "La respuesta de Suwayomi supera el límite permitido": "The Suwayomi response is too large",
@@ -118,7 +120,13 @@ export const NATIVE_ERRORS: Record<string, string> = {
   "No se pudo eliminar la copia offline": "Could not delete the offline copy",
 };
 
-export const nativeError = (message: string) => {
+export const nativeError = (raw: string) => {
+  // Suwayomi sends the whole Java trace after the first line.
+  const message = raw.split(/[\r\n]/)[0].replace(/^Exception while fetching data \(.*?\) : /, "").slice(0, 240);
+  if (/Invalid user access/i.test(message))
+    return tr("La fuente no permite leer este capítulo; puede que ya no sea gratuito", "The source does not allow reading this chapter; it may no longer be free");
+  if (/PKIX path|certificate_unknown|CertPath/i.test(message))
+    return tr("La web de esta fuente tiene el certificado de seguridad roto; prueba otra fuente", "This source's website has a broken security certificate; try another source");
   const status = /^Suwayomi respondió \((.*)\)$/.exec(message);
   if (status) return tr(message, `Suwayomi responded (${status[1]})`);
   return NATIVE_ERRORS[message] ? tr(message, NATIVE_ERRORS[message]) : message;
@@ -126,6 +134,7 @@ export const nativeError = (message: string) => {
 
 export function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return tauriInvoke<T>(command, args).catch((error: unknown) => {
-    throw typeof error === "string" ? nativeError(error) : error;
+    // The interface reads `message`; a bare string would lose the reason.
+    throw typeof error === "string" ? new Error(nativeError(error)) : error;
   });
 }

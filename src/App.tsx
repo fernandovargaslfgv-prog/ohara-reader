@@ -14,6 +14,12 @@ import { loadSuwayomiServers } from '@/services/suwayomi/servers';
 import { ensureOfflineOwner } from '@/services/offline/storage';
 import { syncPendingSuwayomiProgress } from '@/services/offline/suwayomiProgressSync';
 import { ButtonLink } from '@/components/ui/Button';
+import { collectReturn, widgetRoute } from '@/services/tracking';
+import { takeAppLink } from '@/services/appBridge';
+// Back from AniList or MyAnimeList: take the answer out of the address bar before anything else runs.
+const firstLink=takeAppLink(),firstRoute=widgetRoute(firstLink)
+if(firstRoute)history.replaceState(null,'',firstRoute)
+else if(collectReturn(firstLink))history.replaceState(null,'','/settings/tracking')
 type Section = 'home' | 'featured' | 'explore' | 'creators' | 'library' | 'updates' | 'downloads' | 'settings';
 function AppRoutes() {
  const [route,setRoute]=useState(location.pathname+location.search)
@@ -29,6 +35,23 @@ function AppRoutes() {
   window.addEventListener('popstate',change)
   document.addEventListener('click',tap)
   return()=>{window.removeEventListener('popstate',change);document.removeEventListener('click',tap)}
+ },[])
+ useEffect(()=>{
+  const link=()=>{
+   const url=takeAppLink(),route=widgetRoute(url)
+   if(route){
+    // The stamp makes a second tap on the same chapter a new visit.
+    history.pushState(null,'',route+(route.includes('?')?'&':'?')+'t='+Date.now())
+    window.dispatchEvent(new Event('popstate'))
+    return
+   }
+   if(!collectReturn(url))return
+   history.pushState(null,'','/settings/tracking')
+   window.dispatchEvent(new Event('popstate'))
+   window.dispatchEvent(new Event('ohara:tracker-return'))
+  }
+  window.addEventListener('ohara:link',link)
+  return()=>window.removeEventListener('ohara:link',link)
  },[])
  const path=location.pathname, view=new URLSearchParams(location.search).get('view')||'home', server=loadSuwayomiServers()[0]||null;
  const client=useMemo(()=>server?new SuwayomiClient(server):null,[server?.id,server?.url])

@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -25,6 +26,7 @@ import {
   Download,
   Pause,
   Check,
+  EyeOff,
   LoaderCircle,
 } from "lucide-react";
 import { useI18n } from "@/i18n";
@@ -34,6 +36,13 @@ import {
   type ReaderSettings,
 } from "./preferences";
 import { usePages, slow } from "./pages";
+import { incognito, onIncognito, setIncognito } from "@/services/incognito";
+import { hasVolumeKeys, setReading, stopReading } from "@/services/appBridge";
+import {
+  adjacentChapter,
+  type ChapterEdge,
+  type ChapterOption,
+} from "./chapters";
 import { useGestures } from "./gestures";
 import "./reader.css";
 import {
@@ -72,9 +81,17 @@ type Props = {
   offlineId?: string;
   offlineOwnerId?: string;
   startPage?: number;
-  chapterOptions?: Array<{ id: string; title: string }>;
+  chapterOptions?: ChapterOption[];
   chapterId?: string;
-  onChapterSelect?: (id: string) => void;
+  /** Resolves to an error message when the chapter could not be opened. */
+  onChapterSelect?: (
+    id: string,
+    edge?: ChapterEdge,
+  ) => void | Promise<string | void>;
+  /** What is being done about a chapter that failed to open. */
+  rescue?: ReactNode;
+  /** Other source lending the pages of this chapter. */
+  via?: string;
 };
 function retryableDownloadError(error: unknown) {
   if (error instanceof TypeError) return true;
@@ -116,6 +133,8 @@ function Reader({
   chapterOptions,
   chapterId,
   onChapterSelect,
+  rescue,
+  via,
 }: Props) {
   const { locale } = useI18n();
   const es = locale === "es";
@@ -294,6 +313,8 @@ function Reader({
     !!offlineId,
     loadPage,
     settings.preload,
+    // A long strip relies on its blank space.
+    !!settings.crop && !web,
   );
   const next = (n: number, d: number) =>
     pair
@@ -302,11 +323,59 @@ function Reader({
         : Math.max(n === 1 && d < 0 ? 0 : -1, n + d * 2)
       : n + d;
   const scroller = useRef<HTMLDivElement>(null);
-  const selected = chapterOptions?.findIndex((c) => c.id === chapterId) ?? -1;
   const adjacent = (d: number) =>
-    selected < 0 ? undefined : chapterOptions?.[selected + d];
+    adjacentChapter(chapterOptions, chapterId, d);
+  const following = adjacent(1);
+  const listed = !!chapterOptions?.some((c) => c.id === chapterId);
+  const switching = useRef(false);
+  const [opening, setOpening] = useState("");
+  const [hint, setHint] = useState<{ text: string; retry?: () => void }>();
+  useEffect(() => {
+    if (!hint || hint.retry) return;
+    const timer = setTimeout(() => setHint(undefined), 2600);
+    return () => clearTimeout(timer);
+  }, [hint]);
+  // A failed chapter stops mattering once the reader moves on.
+  useEffect(() => setHint(undefined), [pageIndex]);
+  async function openOption(option: ChapterOption, edge?: ChapterEdge) {
+    if (switching.current) return;
+    switching.current = true;
+    setHint(undefined);
+    setOpening(option.title);
+    let problem: string | void;
+    try {
+      problem = await onChapterSelect?.(option.id, edge);
+    } catch (e) {
+      problem = e instanceof Error ? e.message : String(e);
+    }
+    // On success this reader has already been replaced by the new chapter.
+    switching.current = false;
+    setOpening("");
+    if (problem)
+      setHint({ text: problem, retry: () => void openOption(option, edge) });
+  }
+  const turnChapter = (d: number) => {
+    const option = adjacent(d);
+    if (option) return void openOption(option, d > 0 ? "start" : "end");
+    setHint({
+      text: !listed
+        ? t("Cargando la lista de capítulos…", "Loading the chapter list…")
+        : d < 0
+          ? t("Este es el primer capítulo", "This is the first chapter")
+          : offlineId
+            ? t(
+                "No tienes más capítulos descargados",
+                "No more downloaded chapters",
+              )
+            : t(
+                "Has llegado al último capítulo disponible",
+                "You have reached the latest chapter",
+              ),
+    });
+  };
   const jump = (n: number) => {
-    if (n < 0 || n >= pageCount) return;
+    if (switching.current) return;
+    if (n < 0 || n >= pageCount) return turnChapter(n < 0 ? -1 : 1);
     if (web) {
       anchor.current = { index: n, fraction: 0 };
       scroller.current?.children[n]?.scrollIntoView({ block: "start" });
@@ -372,6 +441,37 @@ function Reader({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [settingsOpen, chaptersOpen, rtl]);
+  const [hidden, setHidden] = useState(incognito);
+  useEffect(() => onIncognito(() => setHidden(incognito())), []);
+  const keepAwake = settings.keepAwake !== false,
+    volumeKeys = !!settings.volumeKeys;
+  useEffect(() => {
+    // The browser drops its wake lock whenever the page is hidden.
+    const apply = () => {
+      if (!document.hidden) setReading(keepAwake, volumeKeys);
+    };
+    apply();
+    document.addEventListener("visibilitychange", apply);
+    return () => {
+      document.removeEventListener("visibilitychange", apply);
+      stopReading();
+    };
+  }, [keepAwake, volumeKeys]);
+  const press = useRef((_d: number) => {});
+  press.current = (d) => {
+    if (settingsOpen || chaptersOpen || switching.current) return;
+    const box = scroller.current;
+    if (!web || !box) return move.current(d);
+    if (d > 0 && box.scrollTop + box.clientHeight >= box.scrollHeight - 2)
+      return turnChapter(1);
+    box.scrollBy({ top: d * box.clientHeight * 0.8, behavior: "smooth" });
+  };
+  useEffect(() => {
+    const volume = (e: Event) =>
+      press.current((e as CustomEvent<number>).detail > 0 ? 1 : -1);
+    window.addEventListener("ohara:volume", volume);
+    return () => window.removeEventListener("ohara:volume", volume);
+  }, []);
   const last =
     pair && pageIndex > 0 ? Math.min(pageCount - 1, pageIndex + 1) : pageIndex;
   const ready = !!assets.get(pageIndex) && !!assets.get(last);
@@ -407,7 +507,10 @@ function Reader({
   function track() {
     const box = scroller.current;
     if (!box) return;
-    const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
+    const final = box.children[pageCount - 1] as HTMLElement;
+    const end =
+      box.scrollTop + box.clientHeight >=
+      final.offsetTop + final.offsetHeight - 2;
     setBottom(end);
     let lo = 0,
       hi = pageCount - 1;
@@ -422,7 +525,7 @@ function Reader({
     const fraction =
       (box.scrollTop - row.offsetTop) / Math.max(row.offsetHeight, 1);
     anchor.current = { index: i, fraction };
-    try {
+    if (!incognito()) try {
       localStorage.setItem(positionKey, i + ":" + fraction);
     } catch {}
     if (i !== pageIndex) onPageChange(i);
@@ -430,12 +533,47 @@ function Reader({
   useLayoutEffect(() => {
     if (web && ready) track();
   }, [web, ready, pageIndex]);
+  // Webtoon: keep pulling up once the strip is over to open the next chapter.
+  const advance = useRef(() => {});
+  advance.current = () => turnChapter(1);
+  useEffect(() => {
+    const box = scroller.current;
+    if (!web || !box) return;
+    const over = () => box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
+    let from: number | null = null,
+      pull = 0;
+    const begin = (e: TouchEvent) => {
+      from = e.touches.length === 1 && over() ? e.touches[0].clientY : null;
+      pull = 0;
+    };
+    const drag = (e: TouchEvent) => {
+      if (from === null) return;
+      pull = e.touches.length === 1 && over() ? from - e.touches[0].clientY : 0;
+    };
+    const release = () => {
+      if (from !== null && pull > 70) advance.current();
+      from = null;
+    };
+    const drop = () => {
+      from = null;
+    };
+    box.addEventListener("touchstart", begin, { passive: true });
+    box.addEventListener("touchmove", drag, { passive: true });
+    box.addEventListener("touchend", release);
+    box.addEventListener("touchcancel", drop);
+    return () => {
+      box.removeEventListener("touchstart", begin);
+      box.removeEventListener("touchmove", drag);
+      box.removeEventListener("touchend", release);
+      box.removeEventListener("touchcancel", drop);
+    };
+  }, [web]);
   const offlineWrite = useRef(Promise.resolve());
   const done = last === pageCount - 1 && (!web || bottom);
   useLayoutEffect(() => {
     if (!ready || (web && pageIndex !== anchor.current.index)) return;
     callbacks.current.onVisible?.(pageIndex, done);
-    if (offlineState === "ready")
+    if (offlineState === "ready" && !incognito())
       offlineWrite.current = offlineWrite.current
         .then(() => saveOfflineProgress(chapterOfflineId, pageIndex, done))
         .catch(() => warn(true));
@@ -499,9 +637,9 @@ function Reader({
               ? t("Página siguiente", "Next page")
               : t("Página anterior", "Previous page")
         }
-        disabled={chapter ? !option : n < 0 || n >= pageCount}
+        disabled={!!opening || (!option && (chapter || n < 0 || n >= pageCount))}
         onClick={() =>
-          chapter ? option && onChapterSelect?.(option.id) : move.current(d)
+          chapter ? option && void openOption(option) : move.current(d)
         }
       >
         <Icon />
@@ -529,10 +667,22 @@ function Reader({
     </button>
   );
   const toggle = (
-    key: "doubleTap" | "immersive" | "counter" | "mode",
+    key:
+      | "doubleTap"
+      | "immersive"
+      | "counter"
+      | "mode"
+      | "keepAwake"
+      | "volumeKeys"
+      | "crop",
     name: string,
   ) => {
-    const checked = key === "mode" ? pair : settings[key] !== false;
+    const checked =
+      key === "mode"
+        ? pair
+        : key === "volumeKeys" || key === "crop"
+          ? !!settings[key]
+          : settings[key] !== false;
     return (
       <button
         className="or-toggle"
@@ -566,6 +716,21 @@ function Reader({
                 {renderPage(i)}
               </div>
             ))}
+            <div className="oh-next">
+              {following ? (
+                <button onClick={() => turnChapter(1)}>
+                  <span>
+                    <small>{t("Siguiente capítulo", "Next chapter")}</small>
+                    {following.title}
+                  </span>
+                  <ChevronRight />
+                </button>
+              ) : (
+                listed && (
+                  <small>{t("No hay más capítulos", "No more chapters")}</small>
+                )
+              )}
+            </div>
           </div>
         ) : (
           <div className="oh-deck">
@@ -598,7 +763,16 @@ function Reader({
             <button aria-label={t("Volver", "Back")} onClick={closeReader}>
               <ArrowLeft />
             </button>
-            <strong>{label}</strong>
+            <strong>
+              {label}
+              {via && <small>{t("Desde ", "From ") + via}</small>}
+            </strong>
+            {hidden && (
+              <span className="oh-incognito" role="status">
+                <EyeOff />
+                {t("Incógnito", "Incognito")}
+              </span>
+            )}
             <button
               aria-label={t("Favorito", "Favorite")}
               aria-pressed={!!fav}
@@ -657,6 +831,30 @@ function Reader({
             </div>
           </div>
         </>
+      )}
+      {opening ? (
+        <div className="oh-hint" role="status">
+          <LoaderCircle className="animate-spin" />
+          <span>
+            {t("Abriendo ", "Opening ")}
+            {opening}…
+          </span>
+        </div>
+      ) : (
+        hint && (
+          <div className="oh-hint" role="status">
+            <span>{hint.text}</span>
+            {hint.retry && (
+              <>
+                <button onClick={hint.retry}>{t("Reintentar", "Retry")}</button>
+                <button onClick={() => setHint(undefined)}>
+                  {t("Cerrar", "Close")}
+                </button>
+                {rescue}
+              </>
+            )}
+          </div>
+        )
       )}
       {warning && (
         <div role="alert">{t("Error al guardar", "Save failed")}</div>
@@ -738,6 +936,32 @@ function Reader({
                   </>
                 )}
                 <div className="oh-switches">
+                  {!web &&
+                    toggle(
+                      "crop",
+                      t("Recortar márgenes blancos", "Crop white margins"),
+                    )}
+                  {toggle(
+                    "keepAwake",
+                    t("Mantener la pantalla encendida", "Keep screen on"),
+                  )}
+                  {hasVolumeKeys() &&
+                    toggle(
+                      "volumeKeys",
+                      t(
+                        "Pasar página con el volumen",
+                        "Turn pages with volume keys",
+                      ),
+                    )}
+                  <button
+                    className="or-toggle"
+                    role="switch"
+                    aria-checked={hidden}
+                    onClick={() => setIncognito(!hidden)}
+                  >
+                    {t("Modo incógnito", "Incognito mode")}
+                    <i />
+                  </button>
                   {!web && toggle("mode", t("Páginas dobles", "Double pages"))}
                   {toggle(
                     "doubleTap",
@@ -806,7 +1030,7 @@ function Reader({
                           node.scrollIntoView({ block: "center" });
                       }}
                       onClick={() => {
-                        if (c.id !== chapterId) afterSheet.current = () => onChapterSelect?.(c.id);
+                        if (c.id !== chapterId) afterSheet.current = () => void openOption(c);
                         closeSheet();
                       }}
                     >

@@ -267,3 +267,79 @@ body:has(.oh-reader) {
 .oh-reader.is-dim .oh-stage {
   filter: brightness(0.7);
 }
+
+.oh-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(132px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: 88%;
+  min-height: 46px;
+  padding: 4px 16px;
+  border-radius: 12px;
+  background: #1b1b1ff2;
+  box-shadow: 0 6px 24px #000a;
+  font-size: 14px;
+}
+.oh-hint span {
+  overflow-wrap: anywhere;
+}
+.oh-hint button {
+  color: var(--a-ff5169,#ff5169);
+  font-weight: 650;
+}
+.oh-strip > .oh-next {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 36px 20px calc(150px + env(safe-area-inset-bottom));
+  color: #b5b5bc;
+  text-align: center;
+}
+.oh-next button {
+  gap: 14px;
+  width: min(100%, 440px);
+  min-height: 64px;
+  padding: 10px 18px;
+  border-radius: 12px;
+  background: #1b1b1f;
+  color: white;
+  text-align: left;
+  justify-content: space-between;
+}
+.oh-next small {
+  display: block;
+  color: #b5b5bc;
+  font-size: 12px;
+}
+
+.oh-incognito {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #c9c9d2;
+  font-size: 12px;
+}
+.oh-incognito svg {
+  width: 16px;
+  height: 16px;
+}
+
+.oh-top strong small {
+  display: block;
+  color: #b5b5bc;
+  font-size: 12px;
+  font-weight: 500;
+}
+.oh-hint:has(.chapter-rescue) {
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding-block: 10px;
+}
+.oh-hint .chapter-rescue {
+  flex: 1 1 100%;
+}

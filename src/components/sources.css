@@ -475,3 +475,27 @@
   color: #20dbad;
   background: #20dbad12;
 }
+
+.oh-sources article .os-explore {
+  gap: 6px;
+  padding: 0 10px;
+  color: var(--a-ff5169,#ff5169);
+  font-size: 13px;
+}
+.oh-sources .os-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 0;
+  text-align: center;
+}
+.oh-sources .os-choices {
+  display: grid;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+.oh-sources dialog .os-choices button,
+.oh-sources dialog .os-choices ~ button {
+  justify-content: flex-start;
+  width: 100%;
+}

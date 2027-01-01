@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { cropMargins } from "./crop";
 import { getOfflineChapter, loadOfflinePage } from "@/services/offline/storage";
 
 const device = navigator as Navigator & {
@@ -22,6 +23,7 @@ export function usePages(
   offline: boolean,
   load: Loader,
   preload?: number,
+  crop = false,
 ) {
   const latest = useRef(load);
   latest.current = load;
@@ -52,12 +54,21 @@ export function usePages(
       blob ??= await latest.current(i, signal);
       signal.throwIfAborted();
       if (!blob.type.startsWith("image/")) throw Error();
-      const image = new Image(),
+      let image = new Image(),
         url = URL.createObjectURL(blob);
       image.src = url;
       try {
         await image.decode();
         signal.throwIfAborted();
+        const cut = crop ? await cropMargins(image, blob).catch(() => blob) : blob;
+        if (cut && cut !== blob) {
+          URL.revokeObjectURL(url);
+          url = URL.createObjectURL(cut);
+          image = new Image();
+          image.src = url;
+          await image.decode();
+          signal.throwIfAborted();
+        }
       } catch (e) {
         URL.revokeObjectURL(url);
         throw e;
@@ -114,7 +125,7 @@ export function usePages(
       for (const c of running.values()) c.abort();
       for (const a of pool.values()) if (a) URL.revokeObjectURL(a.url);
     };
-  }, [id, count, owner, offline]);
+  }, [id, count, owner, offline, crop]);
   useEffect(() => refresh.current(), [index, spread]);
   return { assets, retry: (i: number) => refresh.current(i) };
 }

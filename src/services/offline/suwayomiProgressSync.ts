@@ -23,32 +23,41 @@ async function reconcile(ownerId: string, id: string, server: SuwayomiServer, cl
   if (!Number.isInteger(local.lastPage) || local.lastPage < 0 || local.lastPage >= local.pageCount) return "pending";
 
   await client.status();
-  let response = await client.fetchManga(Number(local.workId));
-  let chapter = (response.fetchMangaAndChapters?.chapters || []).find(item => String(item.id) === local.chapterId);
+  let { chapter, borrowed } = await remoteChapter(client, local);
   if (!chapter) return "pending";
   let remotePage = Number(chapter.lastPageRead ?? 0);
   if (!Number.isInteger(remotePage) || remotePage < 0) return "pending";
-  if (remotePage > local.lastPage) {
-    await markOfflineProgressConflict(id);
-    return "conflict";
-  }
+  if (remotePage > local.lastPage) return ahead(local);
   const completed = local.readerCompleted ?? (local.lastPage >= local.pageCount - 1);
   if (remotePage < local.lastPage || (completed && chapter.isRead === false)) {
     await client.saveProgress(Number(local.chapterId), local.lastPage, completed || Boolean(chapter.isRead));
-    response = await client.fetchManga(Number(local.workId));
-    chapter = (response.fetchMangaAndChapters?.chapters || []).find(item => String(item.id) === local.chapterId);
+    ({ chapter, borrowed } = await remoteChapter(client, local));
     if (!chapter) return "pending";
     remotePage = Number(chapter.lastPageRead ?? 0);
     if (!Number.isInteger(remotePage) || remotePage < 0) return "pending";
-    if (remotePage > local.lastPage) {
-      await markOfflineProgressConflict(id);
-      return "conflict";
-    }
+    if (remotePage > local.lastPage) return ahead(local);
     if (remotePage !== local.lastPage || (completed && chapter.isRead === false)) return "pending";
   }
   // Equality is a valid read-back confirmation, including an idempotent retry after a lost response.
   if (!await acknowledgeOfflineProgress(id, local)) return "pending";
+  if (completed) void client.trackRead(Number(local.workId), borrowed);
   return "synced";
+}
+
+/** The reader may have moved on while the server answered: then its newer page is our own and the next pass confirms it. */
+async function ahead(local: OfflineChapter): Promise<ReconcileResult> {
+  const now = await getOfflineChapter(local.id, local.ownerId);
+  if (!now || now.lastPage !== local.lastPage || now.progressUpdatedAt !== local.progressUpdatedAt) return "skipped";
+  await markOfflineProgressConflict(local.id);
+  return "conflict";
+}
+
+/** A chapter borrowed from another source is not in the work's own list: ask for it by id. */
+async function remoteChapter(client: SuwayomiClient, local: OfflineChapter): Promise<{ chapter?: Record<string, unknown>; borrowed?: number }> {
+  const listed = ((await client.fetchManga(Number(local.workId))).fetchMangaAndChapters?.chapters || []).find(item => String(item.id) === local.chapterId);
+  if (listed) return { chapter: listed };
+  const chapter = (await client.graphql<{ chapter?: Record<string, unknown> }>("query OharaOneChapter($id:Int!){chapter(id:$id){id chapterNumber lastPageRead isRead}}", { id: Number(local.chapterId) })).chapter;
+  return chapter ? { chapter, borrowed: Number(chapter.chapterNumber) } : {};
 }
 
 function sameServer(chapter: OfflineChapter, server: SuwayomiServer): boolean {

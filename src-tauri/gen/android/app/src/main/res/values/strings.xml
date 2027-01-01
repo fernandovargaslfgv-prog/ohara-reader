@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">"Ohara Reader"</string>
     <string name="main_activity_title">"Ohara Reader"</string>
+    <string name="widget_label">"Continue reading"</string>
+    <string name="widget_description">"The chapter you are on, one tap away"</string>
+    <string name="widget_empty">"Open a chapter and it will show up here"</string>
 </resources>

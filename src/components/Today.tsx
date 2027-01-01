@@ -20,7 +20,7 @@ export function Carousel({client,url,open,items,label}:{items:Row[];label:string
  return <div className="covers"><div onScroll={e=>{const el=e.currentTarget;setActive(Math.round(el.scrollLeft/(el.clientWidth+10)))}}>
  {items.map(item=><button key={String(item.id)} onClick={()=>open(item)}>
  <SuwayomiImage client={client} path={path(item,url)} alt="" className="hero-art"/>
- <span><small>{String(item.day||label)}</small><strong>{String(item.title)}</strong>{item.number!=null&&<b>Cap. {String(item.number)}</b>}</span><ChevronRight/>
+ <span><small>{String(item.day||label)}</small><strong>{String(item.title)}</strong>{item.note?<b>{String(item.note)}</b>:item.number!=null&&<b>Cap. {String(item.number)}</b>}</span><ChevronRight/>
  </button>)}</div>{items.length>1&&<aside>{items.map((item,i)=><i key={String(item.id)} className={i===active?'on':''}/>)}</aside>}</div>
 }
 async function scan(client:SuwayomiClient,url:string,id:string,c:Cursor,start:number,end:number):Promise<Slice>{

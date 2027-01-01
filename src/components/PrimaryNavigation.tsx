@@ -1,5 +1,7 @@
-import { Compass, Download, House, RefreshCw, Search, Settings } from "lucide-react";
+import { Compass, Download, EyeOff, House, RefreshCw, Search, Settings } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useI18n } from "@/i18n";
+import { incognito, onIncognito, setIncognito } from "@/services/incognito";
 
 export type Section = "home" | "featured" | "explore" | "creators" | "library" | "updates" | "downloads" | "settings";
 const links = [
@@ -11,6 +13,8 @@ const links = [
 
 export function DesktopRail({ section }: { section: Section }) {
   const { t, locale } = useI18n();
+  const [hidden, setHidden] = useState(incognito);
+  useEffect(() => onIncognito(() => setHidden(incognito())), []);
   return <header className="or-site-header">
     <div className="or-site-header__inner">
       <a href="/?view=home" className="or-site-brand" aria-label="Ohara Reader">
@@ -21,6 +25,7 @@ export function DesktopRail({ section }: { section: Section }) {
         {links.map(({ id, href, es, en, icon: Icon }) => <a key={id} href={href} aria-current={section === id ? "page" : undefined} className={section === id ? "is-active" : ""}><Icon size={17}/><span>{locale === "es" ? es : en}</span></a>)}
       </nav>
       <div className="or-header-actions">
+        {hidden && <button type="button" className="incognito-chip" onClick={() => setIncognito(false)} aria-label={locale === "es" ? "Salir de incógnito" : "Leave incognito"}><EyeOff size={16}/>{locale === "es" ? "Incógnito" : "Incognito"}</button>}
         <a className="or-header-search" href="/?view=explore&focus=search" aria-label={t("nav.search")}><Search size={19}/><span>{locale === "es" ? "Buscar manga" : "Search manga"}</span><kbd>⌕</kbd></a>
         <a className={"or-settings-link " + (section === "settings" ? "is-active" : "")} href="/settings" aria-label={t("nav.settings")} title={t("nav.settings")}><Settings size={19}/><span>{locale === "es" ? "Ajustes" : "Settings"}</span></a>
       </div>

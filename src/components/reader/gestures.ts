@@ -114,7 +114,13 @@ export function useGestures(
         if (dir) actions.current.turn(dir);
         return;
       }
-      if (dir && !el.querySelector('[data-step="' + dir + '"]')) dir = 0;
+      // No page on that side: the reader decides whether to open another chapter.
+      if (dir && !el.querySelector('[data-step="' + dir + '"]')) {
+        draw(0, 0);
+        prepared = false;
+        actions.current.turn(dir);
+        return;
+      }
       if (!dir && !offset) return;
       const goal = dir * sign,
         origin = offset,

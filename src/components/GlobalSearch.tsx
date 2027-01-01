@@ -4,6 +4,7 @@ import { useI18n } from "@/i18n";
 import { MobileNavigation } from "@/components/PrimaryNavigation";
 import SuwayomiImage from "@/components/SuwayomiImage";
 import type { SuwayomiClient } from "@/services/suwayomi/client";
+import { faults, healthyFirst, reportSource } from "@/services/suwayomi/sourceHealth";
 import { migrateManga } from "@/services/suwayomi/migrate";
 
 type Row = Record<string, unknown>;
@@ -35,7 +36,9 @@ export default function GlobalSearch({ client, url }: { client: SuwayomiClient; 
     setGroups([]); setMessage(""); setProgress({ done: 0, total: 0, failed: 0 });
     if (!text) return;
     try {
-      const sources = (await client.sources()).sources.nodes.filter(s => /^\d+$/.test(String(s.id)) && String(s.id) !== "0");
+      const installed = (await client.sources()).sources.nodes.filter(s => /^\d+$/.test(String(s.id)) && String(s.id) !== "0").map(s => ({ ...s, id: String(s.id) }) as Row & { id: string });
+      // The reader's own language first, sources that failed recently last.
+      const sources = healthyFirst([...installed].sort((a, b) => Number(String(b.lang).startsWith(locale)) - Number(String(a.lang).startsWith(locale))), faults(url));
       if (current !== run.current) return;
       setProgress({ done: 0, total: sources.length, failed: 0 });
       const worker = async () => {
@@ -43,10 +46,11 @@ export default function GlobalSearch({ client, url }: { client: SuwayomiClient; 
           let failed = 0;
           try {
             const items = (await client.browse(String(source.id), "SEARCH", 1, text)).fetchSourceManga.mangas.slice(0, 8);
+            reportSource(url, source.id);
             if (current !== run.current) return;
             const group = { id: String(source.id), name: String(source.displayName || source.name), items };
             if (items.length) setGroups(list => [...list, group]);
-          } catch { failed = 1; }
+          } catch (error) { failed = 1; reportSource(url, source.id, error instanceof Error ? error.message : String(error)); }
           if (current === run.current) setProgress(p => ({ ...p, done: p.done + 1, failed: p.failed + failed }));
         }
       };

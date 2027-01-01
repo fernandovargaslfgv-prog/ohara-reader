@@ -390,6 +390,11 @@ impl SuwayomiClient {
         self.graphql("mutation UpdateMangaLibrary($input: UpdateMangaInput!) { updateManga(input: $input) { manga { id inLibrary } } }", Some(&vars)).await
     }
 
+    fn positive_id(input: &Value, key: &str) -> Result<i64, String> {
+        input[key].as_i64().filter(|id| *id > 0 && *id <= i32::MAX as i64)
+            .ok_or_else(|| "Seguimiento no válido".into())
+    }
+
     fn validate_positive_ids(value: &Value, limit: usize) -> Result<(), String> {
         let ids = value
             .as_array()
@@ -644,6 +649,60 @@ impl SuwayomiClient {
                     serde_json::json!({"ids":input["ids"]}),
                 )
             }
+            "track.loginOAuth" => {
+                let id = Self::positive_id(input, "trackerId")?;
+                let url = input["callbackUrl"].as_str().filter(|s| s.len() <= 8192 && s.contains("://"))
+                    .ok_or("Seguimiento no válido")?;
+                ("loginTrackerOAuth", "LoginTrackerOAuthInput", serde_json::json!({"trackerId":id,"callbackUrl":url}))
+            }
+            "track.login" => {
+                let id = Self::positive_id(input, "trackerId")?;
+                let text = |key: &str| input[key].as_str().filter(|s| !s.is_empty() && s.len() <= 512).ok_or("Indica usuario y contraseña");
+                ("loginTrackerCredentials", "LoginTrackerCredentialsInput",
+                    serde_json::json!({"trackerId":id,"username":text("username")?,"password":text("password")?}))
+            }
+            "track.logout" => ("logoutTracker", "LogoutTrackerInput",
+                serde_json::json!({"trackerId":Self::positive_id(input, "trackerId")?})),
+            // Saving a read chapter does not reach the sites by itself: the server waits to be asked.
+            // Which other source completes a work. The key is fixed: nothing else can be written here.
+            "manga.loan" => {
+                let value = input["value"].as_str()
+                    .filter(|text| text.len() <= 1024 && serde_json::from_str::<Value>(text).is_ok_and(|v| v.is_object()))
+                    .ok_or("Manga no valido")?;
+                ("setMangaMeta", "SetMangaMetaInput", serde_json::json!({"meta":{
+                    "mangaId":Self::positive_id(input, "mangaId")?,"key":"ohara.loan","value":value}}))
+            }
+            "track.progress" => ("trackProgress", "TrackProgressInput",
+                serde_json::json!({"mangaId":Self::positive_id(input, "mangaId")?})),
+            "track.bind" => {
+                // Long ids travel as strings.
+                let remote = input["remoteId"].as_str().filter(|s| s.parse::<i64>().is_ok_and(|n| n > 0))
+                    .ok_or("Seguimiento no válido")?;
+                ("bindTrack", "BindTrackInput", serde_json::json!({
+                    "mangaId":Self::positive_id(input, "mangaId")?,
+                    "trackerId":Self::positive_id(input, "trackerId")?,
+                    "remoteId":remote}))
+            }
+            // The entry on the remote site is always kept.
+            "track.unbind" => ("unbindTrack", "UnbindTrackInput",
+                serde_json::json!({"recordId":Self::positive_id(input, "recordId")?,"deleteRemoteTrack":false})),
+            "track.update" => {
+                let mut safe = serde_json::Map::new();
+                safe.insert("recordId".into(), Self::positive_id(input, "recordId")?.into());
+                for (key, value) in input.as_object().ok_or("Seguimiento no válido")? {
+                    let valid = match key.as_str() {
+                        "recordId" => continue,
+                        "status" => value.as_i64().is_some_and(|n| (0..1000).contains(&n)),
+                        "lastChapterRead" => value.as_f64().is_some_and(|n| (0.0..=100000.0).contains(&n)),
+                        "scoreString" => value.as_str().is_some_and(|s| s.len() <= 16),
+                        _ => false,
+                    };
+                    if !valid { return Err("Seguimiento no válido".into()); }
+                    safe.insert(key.clone(), value.clone());
+                }
+                if safe.len() < 2 { return Err("Seguimiento no válido".into()); }
+                ("updateTrack", "UpdateTrackInput", Value::Object(safe))
+            }
             _ => return Err("Accion Suwayomi no permitida".into()),
         };
         let query = format!("mutation OharaUserAction($input: {input_type}!) {{ {field}(input: $input) {{ __typename }} }}");
@@ -662,7 +721,7 @@ impl SuwayomiClient {
         }
         let vars =
             serde_json::json!({"input":{"id":manga_id,"fetchManga":true,"fetchChapters":true}});
-        self.graphql_with_timeout("mutation FetchMangaAndChapters($input: FetchMangaAndChaptersInput!) { fetchMangaAndChapters(input: $input) { manga { id title url sourceId thumbnailUrl description author artist genre inLibrary unreadCount categories { nodes { id name isDefaultCategory } } } chapters { id name chapterNumber uploadDate pageCount isRead lastPageRead isDownloaded isBookmarked } } }", Some(&vars), Duration::from_secs(90)).await
+        self.graphql_with_timeout("mutation FetchMangaAndChapters($input: FetchMangaAndChaptersInput!) { fetchMangaAndChapters(input: $input) { manga { id title url sourceId thumbnailUrl description author artist genre inLibrary unreadCount categories { nodes { id name isDefaultCategory } } } chapters { id name chapterNumber uploadDate pageCount isRead lastPageRead isDownloaded isBookmarked sourceOrder scanlator } } }", Some(&vars), Duration::from_secs(90)).await
     }
 
     pub async fn refresh_extensions(&self) -> Result<Value, String> {
@@ -791,7 +850,7 @@ impl SuwayomiClient {
         let valid = (parts.len() == 5
             && parts[0] == "api"
             && parts[1] == "v1"
-            && parts[2] == "manga"
+            && matches!(parts[2], "manga" | "track")
             && valid_id(parts[3])
             && parts[4] == "thumbnail")
             || (parts.len() == 8
@@ -884,7 +943,7 @@ impl SuwayomiClient {
             .timeout(timeout)
             .send()
             .await
-            .map_err(|_| "No se pudo conectar con Suwayomi")?;
+            .map_err(|error| if error.is_timeout() { "La fuente tardó demasiado en responder" } else { "No se pudo conectar con Suwayomi" })?;
         if response.status().is_redirection() {
             return Err(
                 "Suwayomi intentó redirigir la conexión; se ha bloqueado por seguridad".into(),
@@ -1012,6 +1071,34 @@ mod tests {
         assert!(prepare(serde_json::json!({"position":-1,"listState":"high"})).is_err());
         assert!(prepare(serde_json::json!({"position":1,"editTextState":"x","listState":"x"})).is_err());
         assert!(prepare(serde_json::json!({"position":1,"multiSelectState":["a","b"]})).is_ok());
+    }
+
+    #[test]
+    fn tracking_actions_are_bounded() {
+        let run = |action: &str, input: Value| SuwayomiClient::prepare_user_action(action, &input);
+        let (query, vars) = run("track.bind", serde_json::json!({"mangaId":1,"trackerId":2,"remoteId":"132214"})).unwrap();
+        assert!(query.contains("bindTrack(input: $input) { __typename }"));
+        assert_eq!(vars["input"]["remoteId"], "132214");
+        let (query, sent) = run("manga.loan", serde_json::json!({"mangaId":8,"key":"other","value":"{\"fill\":true}"})).unwrap();
+        assert!(query.contains("setMangaMeta(input: $input)"));
+        assert_eq!(sent["input"], serde_json::json!({"meta":{"mangaId":8,"key":"ohara.loan","value":"{\"fill\":true}"}}));
+        assert!(run("manga.loan", serde_json::json!({"mangaId":8,"value":"not json"})).is_err());
+        assert!(run("manga.loan", serde_json::json!({"mangaId":0,"value":"{}"})).is_err());
+        let (query, _) = run("track.progress", serde_json::json!({"mangaId":8})).unwrap();
+        assert!(query.contains("TrackProgressInput!") && query.contains("trackProgress(input: $input)"));
+        let (_, vars) = run("track.unbind", serde_json::json!({"recordId":4,"deleteRemoteTrack":true})).unwrap();
+        assert_eq!(vars["input"]["deleteRemoteTrack"], false);
+        assert!(run("track.update", serde_json::json!({"recordId":4,"status":1,"lastChapterRead":12.5,"scoreString":"8"})).is_ok());
+        for (action, input) in [
+            ("track.bind", serde_json::json!({"mangaId":1,"trackerId":2,"remoteId":"x"})),
+            ("track.bind", serde_json::json!({"mangaId":0,"trackerId":2,"remoteId":"1"})),
+            ("track.update", serde_json::json!({"recordId":4})),
+            ("track.update", serde_json::json!({"recordId":4,"unbind":true})),
+            ("track.login", serde_json::json!({"trackerId":3,"username":"","password":"x"})),
+            ("track.loginOAuth", serde_json::json!({"trackerId":1,"callbackUrl":"nope"})),
+            ("track.logout", serde_json::json!({})),
+            ("track.progress", serde_json::json!({"mangaId":0})),
+        ] { assert!(run(action, input).is_err(), "{action}"); }
     }
 
     #[test]
@@ -1154,6 +1241,11 @@ mod tests {
     #[test]
     fn normalizes_suwayomi_image_urls_to_configured_server_paths() {
         let client = SuwayomiClient::new("https://reader.example/suwayomi", Auth::None).unwrap();
+        assert_eq!(
+            client.normalize_image_path("/api/v1/track/2/thumbnail").unwrap(),
+            "/api/v1/track/2/thumbnail"
+        );
+        assert!(client.normalize_image_path("/api/v1/track/x/thumbnail").is_err());
         assert_eq!(
             client
                 .normalize_image_path("/api/v1/manga/12/thumbnail")

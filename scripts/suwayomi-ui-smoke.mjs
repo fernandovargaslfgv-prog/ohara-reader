@@ -80,7 +80,7 @@ try {
   await page.reload()
   await page.locator('.or-continue-card__progress[aria-valuenow="50"]').waitFor()
   await page.locator('.or-header-search').click()
-  await page.locator('.source-pick').waitFor()
+  await page.locator('.catalog-bar').waitFor()
   await page.locator('.or-cover-card').first().click()
   await page.locator('.chapter-tools>button').first().click()
   await page.getByText('Descargar todos',{exact:true}).waitFor()
@@ -106,7 +106,7 @@ try {
   if(await page.locator('.today-grid button').count()!==1||!await page.locator('.today-grid').getByText(/Ayer.*88/).count())throw Error('Incorrect two-day window')
   if(browsePayloads.filter(p=>p.kind==='LATEST').length!==1)throw Error('Unexpected refresh '+JSON.stringify(browsePayloads))
   await page.goto(origin+'/settings')
-  if(await page.locator('.universal-settings button.st-row').count()!==11||await page.locator('.or-header-more').count())throw Error('Old navigation')
+  if(await page.locator('.universal-settings button.st-row').count()!==13||await page.locator('.or-header-more').count())throw Error('Old navigation')
   if(errors.length)throw Error(errors.join(','))
   console.log('Fixture smoke passed')
 }finally{await browser?.close();server.kill('SIGTERM')}

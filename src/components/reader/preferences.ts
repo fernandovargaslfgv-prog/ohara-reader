@@ -14,6 +14,10 @@ export type ReaderSettings = {
   zoomGestures?: boolean;
   preload?: number;
   dim?: boolean;
+  /** On unless turned off. */
+  keepAwake?: boolean;
+  volumeKeys?: boolean;
+  crop?: boolean;
 };
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   mode: "single",

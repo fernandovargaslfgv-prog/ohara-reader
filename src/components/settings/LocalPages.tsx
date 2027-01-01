@@ -1,10 +1,13 @@
-import { setWifiOnly, wifiOnly } from "@/services/offline/queue";
+import { canPinWidget, pinWidget } from "@/services/appBridge";
+import { AHEAD, aheadCount, cleansRead, setAheadCount, setCleansRead } from "@/services/offline/ahead";
+import { askNotifications, setWifiOnly, wifiOnly } from "@/services/offline/queue";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n, type LanguageChoice } from "@/i18n";
 import { ACCENTS, getPreference, resetAppearance, setPreference, type AppPreference } from "@/services/preferences/app";
 import { clearReaderOverrides, countReaderOverrides, loadGlobalReaderSettings, saveGlobalReaderSettings, type ReaderSettings } from "@/components/reader/preferences";
 import { currentOfflineOwner, getOfflineLimit, listOfflineChapters, offlineCapacity, offlineOwnerUsage, removeOfflineChapter, setOfflineLimit } from "@/services/offline/storage";
 import { clearMediaCache, mediaCacheSize } from "@/services/suwayomi/deviceCache";
+import { hasVolumeKeys } from "@/services/appBridge";
 import { Card, Label, Row, Scope, Segments, Select, Switch } from "./controls";
 
 const useT = () => { const { locale } = useI18n(); return (es: string, en: string) => (locale === "es" ? es : en); };
@@ -29,6 +32,7 @@ export function Appearance() {
     <Segments label={t("Densidad", "Density")} value={getPreference("density")} onChange={(v) => set("density", v)} options={[["compact", t("Compacta", "Compact")], ["comfortable", "Normal"], ["spacious", t("Amplia", "Spacious")]]} />
     <Label>{t("Movimiento", "Motion")}</Label>
     <Card>
+      {canPinWidget() && <Row title={t("Añadir widget al inicio", "Add widget to home screen")} detail={t("El capítulo por el que vas, a un toque", "The chapter you are on, one tap away")} onClick={pinWidget} />}
       <Switch title={t("Reducir animaciones", "Reduce motion")} checked={getPreference("motion") === "reduced"} onChange={(v) => set("motion", v ? "reduced" : "system")} />
       <Row title={t("Restaurar apariencia", "Restore appearance")} onClick={() => { resetAppearance(); redraw((n) => n + 1); }} />
     </Card>
@@ -50,12 +54,15 @@ export function Reading() {
     <Label>{t("Pantalla", "Display")}</Label>
     <Card>
       <Switch title={t("Pantalla completa", "Full screen")} checked={value.immersive !== false} onChange={(v) => set({ immersive: v })} />
+      <Switch title={t("Mantener la pantalla encendida", "Keep screen on")} checked={value.keepAwake !== false} onChange={(v) => set({ keepAwake: v })} />
+      <Switch title={t("Recortar márgenes blancos", "Crop white margins")} checked={!!value.crop} onChange={(v) => set({ crop: v })} />
       <Switch title={t("Número de página", "Page number")} checked={value.counter !== false} onChange={(v) => set({ counter: v })} />
       <Switch title={t("Barra de progreso", "Progress bar")} checked={value.progressBar !== false} onChange={(v) => set({ progressBar: v })} />
       <Switch title={t("Reducir brillo de imágenes", "Dim images")} checked={!!value.dim} onChange={(v) => set({ dim: v })} />
     </Card>
     <Label>{t("Gestos y carga", "Gestures and loading")}</Label>
     <Card>
+      {hasVolumeKeys() && <Switch title={t("Pasar página con el volumen", "Turn pages with volume keys")} checked={!!value.volumeKeys} onChange={(v) => set({ volumeKeys: v })} />}
       <Switch title={t("Zoom con pellizco", "Pinch to zoom")} checked={value.zoomGestures !== false} onChange={(v) => set({ zoomGestures: v })} />
       <Switch title={t("Doble toque para ampliar", "Double tap to zoom")} checked={value.doubleTap !== false} onChange={(v) => set({ doubleTap: v })} />
       <Switch title={t("Páginas dobles", "Double pages")} checked={value.mode === "double"} onChange={(v) => set({ mode: v ? "double" : "single" })} />
@@ -74,6 +81,8 @@ export function Downloads() {
   const owner = currentOfflineOwner();
   const [info, setInfo] = useState<{ used: number; free: number | null; chapters: number; read: string[] }>();
   const [limit, setLimit] = useState(() => getOfflineLimit(owner));
+  const [ahead, setAhead] = useState(aheadCount);
+  const [cleans, setCleans] = useState(cleansRead);
   const [message, setMessage] = useState("");
   const load = useCallback(async () => {
     if (!owner) return;
@@ -99,6 +108,11 @@ export function Downloads() {
       <Row title={t("Capítulos guardados", "Saved chapters")} value={info?.chapters ?? "—"} />
       {owner && <Select title={t("Límite de almacenamiento", "Storage limit")} value={String(limit)} onChange={(v) => { setOfflineLimit(owner, Number(v)); setLimit(Number(v)); }} options={[...new Set([2, 5, 10, 25, 50].map((g) => g * 1024 ** 3).concat(limit))].sort((a, b) => a - b).map((b) => [String(b), size(b)])} />}
     </Card>
+    <Card>
+      <Select title={t("Descargar los siguientes al leer", "Save the next ones while reading")} value={String(ahead)} onChange={(v) => { setAheadCount(Number(v)); setAhead(Number(v)); if (Number(v)) askNotifications(); }} options={AHEAD.map((n) => [String(n), n ? t(n === 1 ? "1 capítulo" : `${n} capítulos`, n === 1 ? "1 chapter" : `${n} chapters`) : t("No", "No")])} />
+      <Switch title={t("Borrar los ya leídos", "Delete finished ones")} checked={cleans} onChange={(v) => { setCleansRead(v); setCleans(v); }} />
+    </Card>
+    <p className="st-note">{t("Solo con obras de tu biblioteca y sin pasar del límite de almacenamiento.", "Only for titles in your library and within the storage limit.")}</p>
     <Card>
       <Row title={t("Gestionar descargas", "Manage downloads")} href="/offline" />
       {!!info?.read.length && <Row title={t("Eliminar capítulos leídos", "Delete read chapters")} value={info.read.length} onClick={() => void removeRead()} />}

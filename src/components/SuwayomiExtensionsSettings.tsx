@@ -12,6 +12,7 @@ import {
 import {
   Check,
   ChevronDown,
+  Compass,
   Database,
   EllipsisVertical,
   Filter,
@@ -32,10 +33,12 @@ import {
   loadSuwayomiServers,
   type SuwayomiServer,
 } from "@/services/suwayomi/servers";
-import { SuwayomiClient } from "@/services/suwayomi/client";
+import { SuwayomiClient, showAdultSources } from "@/services/suwayomi/client";
 import { cached, remember } from "@/services/suwayomi/deviceCache";
 import {
   candidate,
+  languageName,
+  storeUrl,
   list,
   operate,
   preferences,
@@ -63,13 +66,27 @@ const languages = (e: Extension) => [
 ];
 const order = (a: Extension, b: Extension) =>
   Number(b.hasUpdate) - Number(a.hasUpdate) || a.name.localeCompare(b.name);
+const rank = (e: Extension, locale: string) =>
+  e.lang === locale ? 0 : e.lang === "all" ? 1 : 2;
 const running = (task?: Task) =>
   task?.state === "processing" || task?.state === "pending";
 
+/** Used from Settings, where there is no catalog on screen to switch. */
+function openSource(id: string) {
+  history.pushState(
+    null,
+    "",
+    "/?view=explore&sourceId=" + encodeURIComponent(id),
+  );
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
 export default function SuwayomiExtensionsSettings({
   onChanged,
+  onExplore = openSource,
 }: {
   onChanged?: () => void;
+  onExplore?: (sourceId: string) => void;
 }) {
   const servers = useMemo(loadSuwayomiServers, []);
   const [id, select] = useState(servers[0]?.id);
@@ -90,16 +107,23 @@ export default function SuwayomiExtensionsSettings({
           ))}
         </select>
       )}
-      <Manager key={server.url} server={server} onChanged={onChanged} />
+      <Manager
+        key={server.url}
+        server={server}
+        onChanged={onChanged}
+        onExplore={onExplore}
+      />
     </>
   );
 }
 function Manager({
   server,
   onChanged,
+  onExplore,
 }: {
   server: SuwayomiServer;
   onChanged?: () => void;
+  onExplore: (sourceId: string) => void;
 }) {
   const client = useMemo(() => new SuwayomiClient(server), [server]);
   const { locale } = useI18n();
@@ -124,6 +148,7 @@ function Manager({
   const [menu, setMenu] = useState<Extension | null>(null);
   const [confirm, ask] = useState<Extension | Store | null>(null);
   const [selected, select] = useState("");
+  const [hidden, setHidden] = useState<Extension | null>(null);
   const [saving, setSaving] = useState(false);
   const [prefs, setPrefs] = useState<Preference[] | null>(null);
   const [reading, setReading] = useState(false);
@@ -159,8 +184,15 @@ function Manager({
     [installed],
   );
   const langs = useMemo(
-    () => [...new Set(all?.flatMap(languages))].sort(),
-    [all],
+    () =>
+      [...new Set([...(all?.flatMap(languages) || []), ...(lang ? [lang] : [])])]
+        .map((code) => ({ code, name: languageName(code, locale) }))
+        .sort(
+          (a, b) =>
+            Number(b.code === locale) - Number(a.code === locale) ||
+            a.name.localeCompare(b.name),
+        ),
+    [all, lang, locale],
   );
   const visible = useMemo(
     () =>
@@ -170,8 +202,14 @@ function Manager({
             (!e.isInstalled && !installedIDs.has(e.pkgName))) &&
           (!lang || languages(e).includes(lang)) &&
           e.name.toLowerCase().includes(query),
-      ),
-    [all, updates, lang, query, filter, installedIDs],
+      )
+        // Available: your language first, then the multilingual ones.
+        .sort((a, b) =>
+          filter === "available"
+            ? rank(a, locale) - rank(b, locale) || order(a, b)
+            : 0,
+        ),
+    [all, updates, lang, query, filter, installedIDs, locale],
   );
 
   async function sync(full = false) {
@@ -346,13 +384,16 @@ function Manager({
       }));
       queue.current = queue.current.then(async () => {
         let ok = 0;
+        // One catalog read is enough for the whole batch.
+        let refetched: Promise<unknown> | undefined;
+        const refetch = () => (refetched ??= refresh(client));
         for (const e of work) {
           const id = e.pkgName;
           const mark = (task: Task) =>
             setTasks((old) => ({ ...old, [id]: task }));
           mark({ state: "processing" });
           try {
-            const current = await operate(client, op, e);
+            const current = await operate(client, op, e, refetch);
             setInstalled((rows) => {
               const next = rows.filter((x) => x.pkgName !== id);
               if (current?.isInstalled) next.push(current);
@@ -401,12 +442,27 @@ function Manager({
     setNotice("");
     try {
       if (action !== "refresh") {
-        await client.extensions(action, { indexUrl });
+        const adding = action === "addStore";
+        if (adding) indexUrl = storeUrl(indexUrl);
+        const before = stores.length;
+        try {
+          await client.extensions(action, { indexUrl });
+        } catch (e) {
+          if (adding && /\b404\b/.test(reason(e)))
+            throw Error(
+              t(
+                "Esa dirección ya no existe (404). Busca la actual en la página del repositorio.",
+                "That address no longer exists (404). Look up the current one on the repository page.",
+              ),
+            );
+          throw e;
+        }
         const rows = await list<Store>(client, "stores");
         setStores(rows);
+        // The server may save a slightly different address than the one sent.
         if (
-          rows.some((r) => r.indexUrl === indexUrl) !==
-          (action === "addStore")
+          rows.some((r) => r.indexUrl === indexUrl) !== adding &&
+          !(adding && rows.length > before)
         )
           throw Error(t("Repositorio sin confirmar", "Store not confirmed"));
         setUrl("");
@@ -428,13 +484,33 @@ function Manager({
   };
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (menu || confirm) dialog.current?.showModal();
+    if (menu || confirm || hidden) dialog.current?.showModal();
     else dialog.current?.close();
-  }, [menu, confirm]);
+  }, [menu, confirm, hidden]);
   const dismiss = () => {
     setMenu(null);
     ask(null);
+    setHidden(null);
   };
+  const explore = (e: Extension) => {
+    const nodes = e.source?.nodes || [];
+    const open = nodes.filter((s) => showAdultSources() || !s.isNsfw);
+    if (open.length === 1) return onExplore(open[0].id);
+    if (open.length) return setMenu(e);
+    dismiss();
+    if (nodes.length) setHidden(e);
+    else
+      setNotice(
+        t("Esta extensión no tiene fuentes", "This extension has no sources"),
+      );
+  };
+  const menuSources = (menu?.source?.nodes || [])
+    .filter((s) => showAdultSources() || !s.isNsfw)
+    .sort(
+      (a, b) =>
+        Number(b.lang === locale) - Number(a.lang === locale) ||
+        a.lang.localeCompare(b.lang),
+    );
   const goSettings = (e: Extension) => {
     const choices = e.source?.nodes.filter((s) => s.isConfigurable) || [];
     select((choices.find((s) => s.lang === locale) || choices[0])?.id || "");
@@ -489,10 +565,8 @@ function Manager({
                   {t("Todos los idiomas", "All languages")}
                 </option>
                 {langs.map((l) => (
-                  <option key={l} value={l}>
-                    {l === "all"
-                      ? t("Multilingüe", "Multilingual")
-                      : l.toUpperCase()}
+                  <option key={l.code} value={l.code}>
+                    {l.name}
                   </option>
                 ))}
               </select>
@@ -529,10 +603,7 @@ function Manager({
               <button
                 key={v}
                 aria-pressed={filter === v}
-                onClick={() => {
-                  setFilter(v);
-                  setLang("");
-                }}
+                onClick={() => setFilter(v)}
               >
                 {label}
               </button>
@@ -611,7 +682,35 @@ function Manager({
             !error &&
             !visible.length &&
             (filter !== "available" || catalog) && (
-              <p>{t("Sin resultados", "No results")}</p>
+              <div className="os-empty">
+                <p>
+                  {filter === "updates" && !updates.length
+                    ? t("Todo está al día", "Everything is up to date")
+                    : filter === "available" && !stores.length
+                      ? t(
+                          "Añade un repositorio para ver extensiones.",
+                          "Add a repository to see extensions.",
+                        )
+                      : filter === "installed" && !installed.length
+                        ? t(
+                            "No hay ninguna extensión instalada.",
+                            "No extensions installed.",
+                          )
+                        : t("Sin resultados", "No results")}
+                </p>
+                {!stores.length && filter !== "updates" ? (
+                  <button className="os-red" onClick={() => changeTab("stores")}>
+                    {t("Añadir repositorio", "Add a repository")}
+                  </button>
+                ) : filter === "installed" && !installed.length ? (
+                  <button
+                    className="os-red"
+                    onClick={() => setFilter("available")}
+                  >
+                    {t("Ver disponibles", "See available")}
+                  </button>
+                ) : null}
+              </div>
             )}
           <Rows
             items={visible}
@@ -619,6 +718,7 @@ function Manager({
             tasks={tasks}
             locale={locale}
             manage={setMenu}
+            explore={explore}
             install={can("INSTALL_EXTENSIONS")}
             locked={reloading || saving}
             run={schedule}
@@ -639,12 +739,14 @@ function Manager({
             >
               <input
                 aria-label="URL"
-                type="url"
+                type="text"
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
                 required
-                pattern="https://.+"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://…/index.json"
+                placeholder="https://…/index.pb"
               />
               <button className="os-red" disabled={busy || reloading || saving}>
                 <Plus />
@@ -756,6 +858,24 @@ function Manager({
               <p>
                 {menu.lang.toUpperCase()} · v{menu.versionName}
               </p>
+              {menuSources.length > 0 && (
+                <div className="os-choices">
+                  {menuSources.map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => {
+                        dismiss();
+                        onExplore(s.id);
+                      }}
+                    >
+                      <Compass />
+                      {t("Explorar", "Explore")}
+                      {menuSources.length > 1 &&
+                        " · " + languageName(s.lang, locale)}
+                    </button>
+                  ))}
+                </div>
+              )}
               {menu.source?.nodes.some((s) => s.isConfigurable) && (
                 <button onClick={() => goSettings(menu)}>
                   <SlidersHorizontal />
@@ -774,6 +894,28 @@ function Manager({
                   {t("Desinstalar", "Uninstall")}
                 </button>
               )}
+            </>
+          )}
+          {hidden && (
+            <>
+              <h3>{hidden.name}</h3>
+              <p>
+                {t(
+                  "Su repositorio la marca como fuente con contenido para adultos, y la app las oculta. Si las muestras, aparecerán todas en Explorar, en la búsqueda y en Novedades. Puedes cambiarlo en Ajustes.",
+                  "Its repository marks it as a source with adult content, and the app hides those. If you show them, all of them will appear in Explore, search and Updates. You can change this in Settings.",
+                )}
+              </p>
+              <button
+                className="os-red"
+                onClick={() => {
+                  localStorage.setItem("ohara.preference.adult", "1");
+                  const target = hidden;
+                  dismiss();
+                  explore(target);
+                }}
+              >
+                {t("Mostrar y explorar", "Show and explore")}
+              </button>
             </>
           )}
           {confirm && (
@@ -813,6 +955,7 @@ type RowsProps = {
   client: SuwayomiClient;
   locale: string;
   manage: (e: Extension) => void;
+  explore: (e: Extension) => void;
   locked: boolean;
   install: boolean;
   run: (op: Operation, items: Extension[]) => void;
@@ -864,6 +1007,7 @@ const Item = memo(function Item({
   locale,
   install,
   manage,
+  explore,
   e,
   run,
   task,
@@ -913,21 +1057,13 @@ const Item = memo(function Item({
               ? "Instalar"
               : "Install"}
         </button>
+      ) : e.isInstalled ? (
+        <button className="os-explore" onClick={() => explore(e)}>
+          <Compass />
+          {es ? "Explorar" : "Explore"}
+        </button>
       ) : (
-        <span className="os-ok">
-          {e.isInstalled && <Check />}
-          {task?.state === "done"
-            ? es
-              ? "Completada"
-              : "Done"
-            : e.isInstalled
-              ? es
-                ? "Instalada"
-                : "Installed"
-              : es
-                ? "Disponible"
-                : "Available"}
-        </span>
+        <span className="os-ok">{es ? "Disponible" : "Available"}</span>
       )}
       {e.isInstalled && (
         <button

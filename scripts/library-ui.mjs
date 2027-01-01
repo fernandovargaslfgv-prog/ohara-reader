@@ -1,0 +1,169 @@
+// Home cards, missing chapters, remembered source and saving ahead, against an isolated fixture. Needs `npm run build`.
+import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import { chromium } from 'playwright';
+
+const origin = 'http://127.0.0.1:3019', shots = process.env.SHOTS;
+const server = spawn('node_modules/.bin/vite', ['preview', '--strictPort', '--host', '127.0.0.1', '--port', '3019'], { stdio: 'ignore' });
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAA8CAIAAACb22+3AAAAOUlEQVR4nO3NQQkAAAgEsAtnBSvYP4IxRBjsv1TPiYjFYrFYLBaLxWKxWCwWi8VisVgsFovF4k/xAvDsVyjdUuc2AAAAAElFTkSuQmCC', 'base64');
+const actions = [], progress = [], opened = [];
+let browser, history = [], broken = new Set(), live = false, slow = false, meta = [];
+const row = (id, n, more) => ({ id, name: 'Capítulo ' + n, chapterNumber: n, sourceOrder: n, pageCount: 2, lastPageRead: 0, isRead: false, ...more });
+const own = [1, 2, 5].map(n => row(n, n, { isRead: true, lastPageRead: 1 })), copy = [1, 2, 3, 4, 5].map(n => row(100 + n, n));
+const work = { id: 8, title: 'Una obra con un título larguísimo que nunca cabe en la tarjeta', sourceId: '5', thumbnailUrl: '/c', inLibrary: true, status: 'ONGOING', genre: ['Action', 'Comedy'], categories: { nodes: [] } };
+try {
+  for (let i = 0; i < 80; i++) { try { if ((await fetch(origin)).ok) break; } catch { /* starting */ } await delay(250); }
+  browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'es-ES', serviceWorkers: 'block' });
+  await context.addInitScript(() => localStorage.setItem('ohara-reader.suwayomi-servers.v1', JSON.stringify([{ id: 'f', name: 'F', url: 'https://suwayomi.fixture.invalid' }])));
+  await context.route(url => url.origin !== origin, route => route.abort());
+  await context.route(origin + '/api/**', route => {
+    const url = new URL(route.request().url()), body = route.request().method() === 'POST' ? route.request().postDataJSON() : {};
+    const ok = json => route.fulfill({ json }), name = url.pathname.split('/').pop(), q = body.query || '', id = body.variables?.id;
+    if (name === 'auth') return ok({ connected: true, serverUrl: 'https://suwayomi.fixture.invalid', version: 'f' });
+    if (name === 'action') { actions.push(body); if (body.action === 'manga.loan') meta = [{ key: 'ohara.loan', value: body.input.value }]; return ok({ ok: true }); }
+    if (name === 'progress') { progress.push(body); const c = [...own, ...copy].find(x => x.id === body.chapterId); if (c && live) Object.assign(c, { lastPageRead: body.page, isRead: body.done }); return ok({ ok: true }); }
+    if (name === 'image') return route.fulfill({ contentType: 'image/png', body: png });
+    if (name === 'chapter-pages') { opened.push(body.chapterId); return broken.has(body.chapterId) ? route.fulfill({ status: 502, json: { error: 'HTTP 404' } }) : ok({ fetchChapterPages: { pages: [0, 1].map(p => `/c${body.chapterId}p${p}`), chapter: { id: body.chapterId, pageCount: 2 } } }); }
+    if (name === 'browse') return ok({ fetchSourceManga: { hasNextPage: false, mangas: body.sourceId === '6' ? [{ id: 20, title: work.title, sourceId: '6' }] : [] } });
+    if (name === 'fetch-manga') return (slow ? delay(1500) : Promise.resolve()).then(() => ok({ fetchMangaAndChapters: { manga: { id: 20, title: work.title }, chapters: body.mangaId === 8 || body.id === 8 ? own : copy } }));
+    if (q.includes('query History(')) return ok({ chapters: { nodes: history, pageInfo: { hasNextPage: false } } });
+    if (q.includes('OharaUpNext')) return ok({ ...(q.includes('m8:') ? { m8: { nodes: [] }, u8: { totalCount: 4 } } : {}), ...(q.includes('m9:') ? { m9: { nodes: [row(94, 4)] }, u9: { totalCount: 1 } } : {}), ...(q.includes('c8:') ? { c8: { nodes: copy.filter(c => !c.isRead && c.chapterNumber > 4) } } : {}) });
+    if (q.includes('OharaLibraryNumbers')) return ok({ chapters: { totalCount: 3, nodes: own.map(c => ({ mangaId: 8, chapterNumber: c.chapterNumber })) } });
+    if (q.includes('OharaChapterWork')) return ok({ chapter: { chapterNumber: own.find(c => c.id === id)?.chapterNumber, manga: work } });
+    if (q.includes('OharaCopyChapter')) return ok({ chapters: { nodes: copy.filter(c => c.chapterNumber === body.variables.n) } });
+    if (q.includes('OharaTrackRecords')) return ok({ trackRecords: { nodes: [{ id: 7, trackerId: 1, lastChapterRead: 2 }] } });
+    if (q.includes('query Work(')) { const rows = id === 20 ? copy : own; return ok({ manga: id === 20 ? { id: 20, title: work.title, sourceId: '6' } : { ...work, meta, lastReadChapter: own[2] }, chapters: { totalCount: rows.length, nodes: rows } }); }
+    if (q.includes('OharaDiscoverySources')) return ok({ sources: { totalCount: 2, nodes: [{ id: '5', name: 'Uno', lang: 'es' }, { id: '6', name: 'Dos', lang: 'es' }] } });
+    if (q.includes('OharaSuwayomiLibraryPage')) return ok({ mangas: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [work] } });
+    if (q.includes('ategories')) return ok({ categories: { nodes: [] } });
+    return ok({});
+  });
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(8000);
+  const shot = async name => { if (shots) await page.screenshot({ path: shots + '/' + name + '.png' }); };
+  const expect = (value, message) => { if (!value) throw Error(message); };
+  const until = async (check, message) => { for (let i = 0; i < 200; i++) { if (await check()) return; await delay(50); } throw Error(message); };
+  const last = (manga, chapter) => ({ ...chapter, lastReadAt: '1790000000', manga });
+  const savedIds = () => page.evaluate(async () => {
+    const names = (await indexedDB.databases()).map(d => d.name).filter(n => n !== 'ohara-media-v1'), ids = [];
+    for (const name of names) {
+      const db = await new Promise((ok, no) => { const r = indexedDB.open(name); r.onsuccess = () => ok(r.result); r.onerror = no; });
+      if (db.objectStoreNames.contains('chapters')) ids.push(...(await new Promise(ok => { const r = db.transaction('chapters').objectStore('chapters').getAll(); r.onsuccess = () => ok(r.result); })).filter(c => c.status === 'complete').map(c => c.chapterId));
+      db.close();
+    }
+    return ids.sort();
+  });
+
+  // Home: a finished chapter offers the next one, or says there is none.
+  history = [last(work, own[2]), last({ ...work, id: 9, title: 'Corta' }, row(93, 3, { isRead: true }))];
+  await page.goto(origin + '/');
+  await page.getByRole('button', { name: 'Al día Una obra' }).waitFor();
+  const cards = await page.locator('.or-continue-card').allInnerTexts();
+  expect(/Corta\s+Cap\. 4/.test(cards[0]) && /Al día · 4 sin leer/.test(cards[1]), 'Wrong cards: ' + JSON.stringify(cards));
+  await page.locator('.covers b').getByText('Al día · 4 sin leer').waitFor();
+  await shot('inicio');
+  await page.getByRole('button', { name: 'Al día Una obra' }).click();
+
+  // Work page in Spanish, and the chapters the source skips.
+  await page.locator('.work-tags').getByText('Acción').waitFor();
+  await page.getByText('En publicación').waitFor();
+  await page.getByRole('button', { name: /Al día · Releer/ }).waitFor();
+  await page.getByText('Faltan 2 capítulos: 3–4').waitFor();
+  await page.getByRole('button', { name: 'Buscarlos' }).click();
+  await page.getByText('Dos tiene 2 de 2').waitFor();
+  await shot('faltan');
+  await page.getByRole('button', { name: 'Añadirlos' }).click();
+  await page.getByText('Completado con Dos').waitFor();
+  expect(await page.locator('.chapter-open').count() === 5, 'The list was not completed');
+  await shot('completa');
+  await until(() => actions.some(a => a.action === 'manga.loan' && JSON.parse(a.input.value).fill), 'The choice was not kept on the server');
+  // Another device: nothing stored here, the server remembers.
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('ohara.loans')) localStorage.removeItem(k); });
+  await page.goto(origin + '/?view=explore&sourceId=5&mangaId=8');
+  await page.getByText('Completado con Dos').waitFor();
+  await until(async () => await page.locator('.chapter-open').count() === 5, 'The other device does not see the same list');
+  await page.locator('.chapter-open').filter({ hasText: 'Cap. 4' }).click();
+  await page.locator('[data-step="0"] img').waitFor();
+  await page.touchscreen.tap(40, 400); await delay(700);
+  await until(() => progress.some(p => p.chapterId === 104 && p.done), 'Progress of the borrowed chapter was not saved');
+  await until(() => actions.some(a => a.action === 'track.update' && a.input.lastChapterRead === 4), 'The site did not get the borrowed chapter');
+
+  // The server's history names the copy; the app shows the original.
+  copy[3].isRead = true;
+  history = [last({ id: 20, title: work.title, sourceId: '6', inLibrary: false }, { ...copy[3] })];
+  await page.goto(origin + '/');
+  await until(async () => (await page.locator('.or-continue-card').allInnerTexts()).some(t => /Cap\. 5/.test(t)), 'The next chapter after a borrowed one is wrong');
+  expect(await page.locator('.or-continue-card').count() === 1, 'The copy shows up as another work');
+
+  // A source that fails: asked once, then the copy is used without asking.
+  history = []; copy[3].isRead = false; meta = [];
+  await page.evaluate(() => { const k = Object.keys(localStorage).find(x => x.startsWith('ohara.loans')); localStorage.removeItem(k); });
+  broken = new Set([1, 2, 5]);
+  const openWork = async n => { await page.goto(origin + '/?view=explore&sourceId=5&mangaId=8'); await page.locator('.chapter-open').filter({ hasText: 'Cap. ' + n }).click(); };
+  await openWork(1);
+  await page.getByRole('button', { name: 'Leer aquí' }).click();
+  await page.locator('[data-step="0"] img').waitFor();
+  await openWork(2);
+  await page.locator('[data-step="0"] img').waitFor();
+  opened.length = 0;
+  await openWork(5);
+  await page.locator('[data-step="0"] img').waitFor();
+  expect(!opened.includes(5) && opened.includes(105), 'The failing source was asked again: ' + opened);
+
+  // Saving ahead, reading from the device and dropping what is finished.
+  broken = new Set(); live = true;
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('ohara.loans') || k.startsWith('ohara.reader.pending')) localStorage.removeItem(k); });
+  for (const c of own) Object.assign(c, { isRead: false, lastPageRead: 0 });
+  await page.goto(origin + '/settings/downloads');
+  await page.getByLabel('Descargar los siguientes al leer').selectOption('1');
+  await page.getByRole('switch', { name: 'Borrar los ya leídos' }).click();
+  await shot('descargas');
+  await openWork(1);
+  await until(async () => (await savedIds()).includes('2'), 'The next chapter was not saved');
+  opened.length = 0; slow = true;
+  await openWork(2);
+  await page.locator('[data-step="0"] img').waitFor();
+  expect(!opened.includes(2), 'A saved chapter was downloaded again');
+  await until(async () => (await savedIds()).includes('5'), 'The following chapter was not saved');
+  await page.touchscreen.tap(40, 400);
+  await until(() => own[1].isRead, 'The saved chapter was not marked as read');
+  // The server answers after the reader moved on: its newer page is our own.
+  await delay(2500); slow = false;
+  await page.getByRole('button', { name: 'Volver' }).first().click().catch(() => undefined);
+  expect(!await page.getByText('avance más reciente').count(), 'Reading a saved chapter looks like a conflict');
+  await openWork(1);
+  await until(async () => !(await savedIds()).includes('2'), 'A finished chapter was not removed');
+  expect((await savedIds()).includes('5'), 'An unread chapter was removed');
+  // A download whose source fails is saved from another one.
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('ohara.loans')) localStorage.removeItem(k); });
+  own[1].isRead = false; broken = new Set([2]); opened.length = 0;
+  await openWork(1);
+  await until(async () => (await savedIds()).includes('2'), 'The failed download was not saved from another source');
+  expect(opened.includes(102), 'The copy was not used: ' + opened);
+
+  // The whole library at once.
+  // One of the chapters it has is broken; that must not rule the source out.
+  broken = new Set([104]); meta = []; actions.length = 0;
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('ohara.loans')) localStorage.removeItem(k); });
+  await page.goto(origin + '/?view=library');
+  await page.getByRole('link', { name: 'Capítulos que faltan' }).click();
+  await page.getByText('Faltan 2: 3–4').waitFor();
+  await page.getByRole('button', { name: 'Buscar en otras fuentes' }).click();
+  await page.getByText('Dos: 2').waitFor();
+  expect(!actions.length, 'Completed before confirming');
+  await shot('huecos');
+  await page.getByRole('button', { name: 'Completar 1 obra' }).click();
+  await page.getByText('Completada con Dos').waitFor();
+  await until(() => actions.some(a => a.action === 'manga.loan'), 'The library page did not keep the choice');
+  // Unread means from the first page.
+  Object.assign(own[0], { isRead: true, lastPageRead: 1 }); actions.length = 0;
+  await page.goto(origin + '/?view=explore&sourceId=5&mangaId=8');
+  await page.getByRole('button', { name: 'Ordenar y filtrar' }).click();
+  await page.getByRole('button', { name: 'Seleccionar', exact: true }).click();
+  await page.getByRole('button', { name: 'Marcar como sin leer' }).last().click();
+  await until(() => actions.some(a => a.action === 'chapters.update' && a.input.patch.isRead === false && a.input.patch.lastPageRead === 0), 'An unread chapter keeps its old page');
+  if (errors.length) throw Error(errors.join('\n'));
+  console.log('Library flow passed');
+} finally { await browser?.close(); server.kill(); }

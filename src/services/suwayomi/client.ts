@@ -7,7 +7,7 @@ export type LibrarySort = 'recent' | 'title' | 'unread';
 export type LibraryPageOptions = { categoryId?: number; title?: string; sort?: LibrarySort };
 export type SuwayomiConnection = { connected: boolean; serverUrl: string; version: string };
 export type SuwayomiAbout = { aboutServer: { version: string; name: string; buildType: string } };
-const showAdultSources=()=>{try{return localStorage.getItem('ohara.preference.adult')==='1'}catch{return false}};
+export const showAdultSources=()=>{try{return localStorage.getItem('ohara.preference.adult')==='1'}catch{return false}};
 export type BrowseKind = 'SEARCH' | 'POPULAR' | 'LATEST';
 export type BrowseResult = { fetchSourceManga: { hasNextPage: boolean; mangas: Record<string, unknown>[] } };
 export type SuwayomiSourceFilter = {
@@ -113,7 +113,7 @@ export class SuwayomiClient {
     const query='query OharaLibraryUpdates($first:Int!,$offset:Int!){chapters(filter:{inLibrary:{equalTo:true}},first:$first,offset:$offset,order:[{by:FETCHED_AT,byType:DESC}]){totalCount pageInfo{hasNextPage} nodes{id name chapterNumber uploadDate fetchedAt pageCount manga{id title thumbnailUrl sourceId source{name lang iconUrl} user{inLibrary unreadCount lastReadChapter{id name chapterNumber lastPageRead pageCount isRead}}} user{isRead lastPageRead lastReadAt isDownloaded}}}}';
     return this.graphql(query,{first,offset});
   }
-  async sources():Promise<{sources:{totalCount:number;nodes:Record<string,unknown>[]}}>{
+  async sources():Promise<{hidden:number;sources:{totalCount:number;nodes:Record<string,unknown>[]}}>{
     const nodes:Record<string,unknown>[]=[];
     for(;;){
       const data=await this.graphql<{sources:{totalCount:number;nodes:Record<string,unknown>[]}}>('query OharaDiscoverySources($offset:Int!) { sources(first:100,offset:$offset) { totalCount nodes{id name displayName lang supportsLatest iconUrl isNsfw} } }',{offset:nodes.length});
@@ -123,7 +123,7 @@ export class SuwayomiClient {
     }
     // Adult sources stay out of browsing, search and news unless this device opts in.
     const visible=showAdultSources()?nodes:nodes.filter(source=>!source.isNsfw);
-    return {sources:{nodes:visible,totalCount:visible.length}};
+    return {hidden:nodes.length-visible.length,sources:{nodes:visible,totalCount:visible.length}};
   }
   async categories():Promise<{categories:{totalCount:number;nodes:Record<string,unknown>[]}}>{
     return this.graphql('query OharaCategories { categories(first:100) { totalCount nodes{id name order default includeInUpdate includeInDownload isDefaultCategory} } }');
@@ -135,7 +135,23 @@ export class SuwayomiClient {
     return singleFlight('library-update-status:'+normalizeSuwayomiUrl(this.server.url),()=>this.graphql('query OharaLibraryUpdateStatus { libraryUpdateStatus { jobsInfo { finishedJobs isRunning skippedCategoriesCount skippedMangasCount totalJobs } categoryUpdates { status category { id name } } mangaUpdates { status manga { id title thumbnailUrl } } } }'));
   }
   async trackers():Promise<{trackers:{totalCount:number;nodes:Record<string,unknown>[]}}>{
-    return this.graphql('query OharaTrackers { trackers(first:100) { totalCount nodes{id name icon isLoggedIn isTokenExpired supportsPrivateTracking supportsReadingDates supportsTrackDeletion statuses{name value}} } }');
+    return this.graphql('query OharaTrackers { trackers(first:100) { totalCount nodes{id name icon authUrl isLoggedIn isTokenExpired scores statuses{name value}} } }');
+  }
+  /** Sends the last read chapter to the linked sites. Optional: a later chapter catches up after a failure. */
+  async trackRead(mangaId:number,borrowed?:number):Promise<void>{
+    try{
+      if(borrowed===undefined){await this.action('track.progress',{mangaId});return}
+      // Read from another source's copy: the server does not count it, so the number is sent directly.
+      for(const record of await this.trackRecords(mangaId))if(Number(record.lastChapterRead)<borrowed)await this.action('track.update',{recordId:record.id,lastChapterRead:borrowed})
+    }catch{/* not linked, offline or an older server */}
+  }
+  async trackRecords(mangaId:number):Promise<Record<string,unknown>[]>{
+    const data=await this.graphql<{trackRecords:{nodes:Record<string,unknown>[]}}>('query OharaTrackRecords($id:Int!){trackRecords(filter:{mangaId:{equalTo:$id}},first:50){nodes{id trackerId title status lastChapterRead totalChapters displayScore remoteUrl}}}',{id:mangaId});
+    return data.trackRecords?.nodes||[];
+  }
+  async searchTracker(trackerId:number,query:string):Promise<Record<string,unknown>[]>{
+    const data=await this.graphql<{searchTracker:{trackSearches:Record<string,unknown>[]}}>('query OharaSearchTracker($input:SearchTrackerInput!){searchTracker(input:$input){trackSearches{remoteId title coverUrl publishingType publishingStatus startDate totalChapters}}}',{input:{trackerId,query:query.slice(0,200)}});
+    return data.searchTracker?.trackSearches||[];
   }
   async safeUserSettings():Promise<Record<string,unknown>>{
     return this.graphql('query OharaUserSettings { userSettings { autoDownloadNewChapters autoDownloadNewChaptersLimit autoDownloadIgnoreReUploads updateMangas excludeCompleted excludeEntryWithUnreadChapters excludeNotStarted excludeUnreadChapters syncYomiEnabled opdsEnablePageReadProgress opdsItemsPerPage } }');
@@ -144,7 +160,7 @@ export class SuwayomiClient {
   async serverSettings():Promise<{settings:Record<string,boolean|number>}>{
     return this.graphql('query OharaServerSettings { settings { downloadAsCbz maxSourcesInParallel globalUpdateInterval backupInterval backupTTL autoBackupIncludeManga autoBackupIncludeCategories autoBackupIncludeChapters autoBackupIncludeHistory autoBackupIncludeTracking debugLogsEnabled } }');
   }
-  async action(action:'source.preference'|'category.create'|'category.rename'|'category.delete'|'manga.categories'|'settings.user'|'settings.server'|'chapters.update'|'library.update'|'library.stopUpdate'|'downloads.enqueue'|'downloads.dequeue'|'downloads.delete',input:Record<string,unknown>):Promise<unknown>{
+  async action(action:'source.preference'|'category.create'|'category.rename'|'category.delete'|'manga.categories'|'manga.loan'|'settings.user'|'settings.server'|'chapters.update'|'library.update'|'library.stopUpdate'|'downloads.enqueue'|'downloads.dequeue'|'downloads.delete'|'track.loginOAuth'|'track.login'|'track.logout'|'track.bind'|'track.progress'|'track.unbind'|'track.update',input:Record<string,unknown>):Promise<unknown>{
     if(isTauri())return invoke('suwayomi_action',{serverUrl:this.server.url,action,input});
     return json(await fetch('/api/suwayomi/action',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({serverUrl:this.server.url,action,input})}));
   }

@@ -9,6 +9,9 @@ import { loadSuwayomiServers } from "@/services/suwayomi/servers";
 import SuwayomiSettings from "@/components/SuwayomiSettings";
 import ServerGlobal from "./ServerGlobal";
 import { Card, Label, Row, Scope, Switch } from "./controls";
+import { incognito, setIncognito } from "@/services/incognito";
+import { canOpenLinks, openExternal } from "@/services/appBridge";
+import { checkUpdate, setUpdatesEnabled, updatesEnabled } from "@/services/updates";
 import { alertsAvailable, alertsEnabled, checkAlertsNow, setAlerts } from "@/services/alerts";
 
 const useServer = () => {
@@ -37,6 +40,7 @@ export function LibraryPage() {
   }
   return <>
     <Scope kind="user">{t("Tu cuenta de Suwayomi", "Your Suwayomi account")}</Scope>
+    <Card><Row title={t("Capítulos que faltan", "Missing chapters")} detail={t("Obras cuya fuente se salta capítulos", "Titles whose source skips chapters")} href="/settings/gaps" /></Card>
     {alertsAvailable() && <>
       <Label>{t("Avisos en este dispositivo", "Alerts on this device")}</Label>
       <Card>
@@ -71,12 +75,17 @@ export function Privacy() {
   const { server, client } = useServer();
   const [message, setMessage] = useState("");
   const [adult, setAdult] = useState(() => localStorage.getItem("ohara.preference.adult") === "1");
+  const [hidden, setHidden] = useState(incognito);
   async function logout() {
     if (!client || !window.confirm(t("¿Cerrar la sesión de Suwayomi en este dispositivo?", "Sign out of Suwayomi on this device?"))) return;
     try { await client.disconnect(); window.location.assign("/settings/servers"); }
     catch { setMessage(t("No se pudo cerrar la sesión", "Could not sign out")); }
   }
   return <>
+    <Card>
+      <Switch title={t("Modo incógnito", "Incognito mode")} checked={hidden} onChange={(v) => { setIncognito(v); setHidden(v); }} />
+    </Card>
+    <p className="st-note">{t("No guarda historial ni progreso. Se apaga solo al cerrar la app.", "Keeps no history or progress. It turns itself off when the app closes.")}</p>
     <Card>
       <Switch title={t("Mostrar fuentes para adultos (+18)", "Show adult sources (18+)")} checked={adult} onChange={(v) => {
         if (v && !window.confirm(t("Confirma que eres mayor de edad.", "Confirm you are an adult."))) return;
@@ -96,13 +105,27 @@ export function About() {
   const t = useT();
   const { client } = useServer();
   const [version, setVersion] = useState("—");
+  const [check, setCheck] = useState(updatesEnabled);
+  const [found, setFound] = useState("");
+  async function look() {
+    setFound(t("Buscando…", "Checking…"));
+    try {
+      const update = await checkUpdate(true);
+      setFound(update ? t(`Disponible la ${update.version}`, `${update.version} is available`) : t("Tienes la última versión", "You have the latest version"));
+      if (update) openExternal(update.url);
+    } catch { setFound(t("No se pudo comprobar", "Could not check")); }
+  }
   useEffect(() => { void client?.status().then((s) => setVersion(s.version)).catch(() => setVersion(t("Sin conexión", "Offline"))); }, [client]);
   return <>
     <Card>
       <Row title="Ohara Reader" detail={t("Cliente independiente para Suwayomi", "Independent client for Suwayomi")} value={pkg.version} />
       <Row title={t("Versión del servidor", "Server version")} value={version} />
-      <Row title={t("Probado con", "Tested with")} value="Suwayomi v2.4.2512" />
+      <Row title={t("Probado con", "Tested with")} value="Suwayomi v2.4.2539" />
     </Card>
+    {canOpenLinks() && <Card>
+      <Switch title={t("Avisar de versiones nuevas", "Tell me about new versions")} checked={check} onChange={(v) => { setUpdatesEnabled(v); setCheck(v); }} />
+      <Row title={t("Buscar versión nueva", "Check for updates")} detail={found || undefined} onClick={() => void look()} />
+    </Card>}
     <Label>{t("Dependencias de código abierto", "Open source dependencies")}</Label>
     <Card>{Object.entries(pkg.dependencies).map(([name, v]) => <Row key={name} title={name} value={v} />)}</Card>
   </>;

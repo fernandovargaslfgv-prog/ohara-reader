@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, BookOpen, Database, Download, Info, Languages, Library, Palette, Plug, Server, Shield } from "lucide-react";
+import { ArrowLeft, BarChart3, BookOpen, Database, Download, Info, Languages, Library, ListChecks, Palette, Plug, Server, Shield } from "lucide-react";
 import { DesktopRail, MobileNavigation } from "@/components/PrimaryNavigation";
 import SuwayomiExtensionsSettings from "@/components/SuwayomiExtensionsSettings";
 import { useI18n } from "@/i18n";
@@ -7,6 +7,11 @@ import { loadSuwayomiServers } from "@/services/suwayomi/servers";
 import { Card, Label, Row } from "@/components/settings/controls";
 import { Appearance, DataPage, Downloads, Language, Reading } from "@/components/settings/LocalPages";
 import { About, LibraryPage, Privacy, ServerPage } from "@/components/settings/ServerPages";
+import TrackingSettings from "@/components/tracking/TrackingSettings";
+import LinkLibrary from "@/components/tracking/LinkLibrary";
+import ImportList from "@/components/tracking/ImportList";
+import LibraryGaps from "@/components/settings/LibraryGaps";
+import Stats from "@/components/stats/Stats";
 import "@/components/settings/settings.css";
 
 const pages = {
@@ -17,6 +22,11 @@ const pages = {
   privacy: [Shield, "Privacidad y seguridad", "Privacy and security", "Sesión y credenciales", "Session and credentials", Privacy],
   language: [Languages, "Idioma", "Language", "Español, inglés o sistema", "Spanish, English or system", Language],
   suwayomi: [Library, "Biblioteca y actualizaciones", "Library and updates", "Tu cuenta de Suwayomi", "Your Suwayomi account", LibraryPage],
+  tracking: [ListChecks, "Seguimiento", "Tracking", "AniList, MyAnimeList y otras", "AniList, MyAnimeList and others", TrackingSettings],
+  link: [ListChecks, "Enlazar mi biblioteca", "Link my library", "", "", LinkLibrary],
+  import: [ListChecks, "Importar mi lista", "Import my list", "", "", ImportList],
+  gaps: [Library, "Capítulos que faltan", "Missing chapters", "", "", LibraryGaps],
+  stats: [BarChart3, "Estadísticas", "Statistics", "Capítulos, rachas y géneros", "Chapters, streaks and genres", Stats],
   extensions: [Plug, "Fuentes y extensiones", "Sources and extensions", "Instaladas y repositorios", "Installed and repositories", SuwayomiExtensionsSettings],
   servers: [Server, "Servidor", "Server", "Conexión y acceso", "Connection and access", ServerPage],
   about: [Info, "Acerca de Ohara Reader", "About Ohara Reader", "Versión y licencias", "Version and licenses", About],
@@ -55,7 +65,7 @@ export default function SettingsHub() {
       <Label>{es ? "Esta aplicación" : "This app"}</Label>
       <Card>{(["appearance", "reader", "downloads", "data", "privacy", "language"] as const).map(row)}</Card>
       <Label>Suwayomi</Label>
-      <Card>{(["suwayomi", "extensions", "servers"] as const).map(row)}</Card>
+      <Card>{(["suwayomi", "tracking", "stats", "extensions", "servers"] as const).map(row)}</Card>
       <Card>{row("about")}</Card>
     </>}
   </main></div>;
