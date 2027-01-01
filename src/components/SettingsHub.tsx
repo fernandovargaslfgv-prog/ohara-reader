@@ -10,6 +10,7 @@ import { About, LibraryPage, Privacy, ServerPage } from "@/components/settings/S
 import TrackingSettings from "@/components/tracking/TrackingSettings";
 import LinkLibrary from "@/components/tracking/LinkLibrary";
 import ImportList from "@/components/tracking/ImportList";
+import RepeatedWorks from "@/components/settings/RepeatedWorks";
 import LibraryGaps from "@/components/settings/LibraryGaps";
 import Stats from "@/components/stats/Stats";
 import "@/components/settings/settings.css";
@@ -26,6 +27,7 @@ const pages = {
   link: [ListChecks, "Enlazar mi biblioteca", "Link my library", "", "", LinkLibrary],
   import: [ListChecks, "Importar mi lista", "Import my list", "", "", ImportList],
   gaps: [Library, "Capítulos que faltan", "Missing chapters", "", "", LibraryGaps],
+  repeated: [Library, "Obras repetidas", "Repeated titles", "", "", RepeatedWorks],
   stats: [BarChart3, "Estadísticas", "Statistics", "Capítulos, rachas y géneros", "Chapters, streaks and genres", Stats],
   extensions: [Plug, "Fuentes y extensiones", "Sources and extensions", "Instaladas y repositorios", "Installed and repositories", SuwayomiExtensionsSettings],
   servers: [Server, "Servidor", "Server", "Conexión y acceso", "Connection and access", ServerPage],

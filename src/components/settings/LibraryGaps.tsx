@@ -3,6 +3,8 @@ import { tr } from "@/i18n";
 import { Card } from "@/components/settings/controls";
 import { SuwayomiClient } from "@/services/suwayomi/client";
 import { rangeText, saveLoan } from "@/services/suwayomi/borrowed";
+import RestingSources from "@/components/explore/RestingSources";
+import { foundGaps, settleGap } from "@/services/suwayomi/gapWatch";
 import { libraryGaps, type Gap } from "@/services/suwayomi/libraryGaps";
 import { findFilling, type Filling } from "@/services/suwayomi/rescue";
 import { loadSuwayomiServers } from "@/services/suwayomi/servers";
@@ -20,7 +22,7 @@ export default function LibraryGaps() {
   useEffect(() => {
     if (!client || !server) return;
     const controller = run.current = new AbortController();
-    void libraryGaps(client, server.url, controller.signal).then((gaps) => { if (!controller.signal.aborted) setItems(gaps.map((g) => ({ ...g, picked: false }))); })
+    void libraryGaps(client, server.url, controller.signal).then((gaps) => { if (!controller.signal.aborted) { const known = foundGaps(server.url); setItems(gaps.map((g) => { const hit = known[String(g.work.id)]; return hit?.missing === g.missing.length ? { ...g, found: hit.found, picked: true } : { ...g, picked: false }; })); }; })
       .catch((error) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : String(error)); });
     return () => { controller.abort(); run.current?.abort(); };
   }, [client]);
@@ -43,6 +45,7 @@ export default function LibraryGaps() {
     for (const { work, found } of picked) {
       saveLoan(server.url, work, { mangaId: found!.mangaId, sourceId: found!.sourceId, source: found!.source, fill: true });
       void shareLoan(client!, server.url, work.id);
+      settleGap(server.url, work.id);
       patch(work.id, { done: true });
     }
     setMessage(picked.length === 1 ? tr("1 obra completada.", "1 title completed.") : tr(`${picked.length} obras completadas.`, `${picked.length} titles completed.`));
@@ -57,6 +60,7 @@ export default function LibraryGaps() {
     {items?.length === 0 && <p role="status" className="st-note">{tr("A tu biblioteca no le falta ningún capítulo.", "Your library is not missing any chapter.")}</p>}
     {progress ? <p role="status" className="st-note bulk-progress"><progress max={progress.total} value={progress.done} /><span>{progress.done}/{progress.total}</span><button type="button" className="track-action" onClick={stop}>{tr("Parar", "Stop")}</button></p>
       : waiting.length > 0 && <button type="button" className="bulk-main" onClick={() => void search()}>{waiting.length === 1 ? tr("Buscar en otras fuentes", "Look in other sources") : tr(`Buscar las ${waiting.length} en otras fuentes`, `Look up ${waiting.length} titles`)}</button>}
+    {!progress && <RestingSources server={server.url} onWake={() => setItems((list) => list && list.map((x) => x.found === null ? { ...x, found: undefined } : x))} />}
     {!!items?.length && <Card>{items.map((item) => <label key={String(item.work.id)} className="st-row">
       <span className="st-text">{String(item.work.title)}<small>{note(item)}</small></span>
       {item.found && !item.done && <input type="checkbox" className="size-5 accent-red-500" checked={item.picked} onChange={(event) => patch(item.work.id, { picked: event.target.checked })} />}

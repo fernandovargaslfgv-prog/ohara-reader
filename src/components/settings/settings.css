@@ -16,7 +16,7 @@
 #root .st-segments button{flex:1;min-height:40px;border:0;border-radius:9px;background:none;color:#aaa;font-size:13px}
 #root .st-segments button[aria-pressed=true]{background:linear-gradient(135deg,var(--a-ff2846,#ff2846),var(--a-b80024,#b80024));color:#fff}
 .st-dots{display:flex;flex-wrap:wrap;gap:12px}
-#root .st-dots button{width:40px;height:40px;border-radius:50%;border:0}
+#root .st-dots button{width:44px;height:44px;min-width:0;min-height:0;padding:0;flex:none;border-radius:50%;border:0}
 #root .st-dots button[aria-pressed=true]{outline:2px solid #fff;outline-offset:3px}
 .st-scope{font-size:12px;border-radius:10px;padding:9px 11px;margin:4px 0 10px}
 .st-scope--device{background:#171920;color:#c4c6ce}

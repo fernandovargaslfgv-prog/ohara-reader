@@ -6,7 +6,8 @@ import { readAniList, readMalFile, type ListEntry } from "@/services/malList";
 import { SuwayomiClient } from "@/services/suwayomi/client";
 import { findWork, type Source } from "@/services/suwayomi/rescue";
 import { loadSuwayomiServers } from "@/services/suwayomi/servers";
-import { faults, healthyFirst } from "@/services/suwayomi/sourceHealth";
+import RestingSources from "@/components/explore/RestingSources";
+import { worthAsking } from "@/services/suwayomi/sourceHealth";
 
 type Found = ListEntry & { hit: Awaited<ReturnType<typeof findWork>>; picked: boolean; state?: "done" | "failed" };
 const STATUS: Record<string, string> = { Reading: "Leyendo", Completed: "Terminado", "On-Hold": "En pausa", Dropped: "Abandonado", "Plan to Read": "Pendiente" };
@@ -49,12 +50,12 @@ export default function ImportList() {
     setFound([]); setMessage(""); setProgress({ done: 0, total: chosen.length });
     try {
       const all = (await client!.sources()).sources.nodes as unknown as Source[];
-      const sources = healthyFirst(all.filter((s) => String(s.id) !== "0" && s.lang.split("-")[0].toLowerCase() === locale), faults(server.url)).slice(0, MAX_SOURCES);
+      const sources = worthAsking(all.filter((s) => String(s.id) !== "0" && s.lang.split("-")[0].toLowerCase() === locale), server.url).slice(0, MAX_SOURCES);
       if (!sources.length) throw new Error(tr("No tienes fuentes instaladas en tu idioma.", "You have no sources installed in your language."));
       for (const [index, entry] of chosen.entries()) {
         if (signal.aborted) break;
         setProgress({ done: index, total: chosen.length });
-        const hit = await findWork(client!, sources, entry.title, signal);
+        const hit = await findWork(client!, server.url, sources, entry.title, signal);
         if (!signal.aborted) setFound((list) => [...list, { ...entry, hit, picked: Boolean(hit && !hit.inLibrary) }]);
       }
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
@@ -94,6 +95,7 @@ export default function ImportList() {
       <input value={user} maxLength={50} autoCapitalize="none" autoCorrect="off" placeholder={tr("Usuario de AniList", "AniList user name")} aria-label={tr("Usuario de AniList", "AniList user name")} onChange={(event) => setUser(event.target.value)} />
       <button type="submit" className="track-action" disabled={asking || !user.trim()}>{asking ? tr("Leyendo…", "Reading…") : tr("Traer lista", "Get list")}</button>
     </form>
+    {!progress && <RestingSources server={server.url} />}
     {message && <p role="status" className="st-note">{message}</p>}
     {entries.length > 0 && !found.length && !progress && <>
       <Card>{statuses.map((status) => <Switch key={status} title={`${tr(STATUS[status] || status, status)} · ${entries.filter((e) => e.status === status).length}`} checked={wanted.includes(status)} onChange={(on) => setWanted(on ? [...wanted, status] : wanted.filter((s) => s !== status))} />)}</Card>

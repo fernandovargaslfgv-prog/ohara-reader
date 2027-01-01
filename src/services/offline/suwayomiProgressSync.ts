@@ -27,6 +27,8 @@ async function reconcile(ownerId: string, id: string, server: SuwayomiServer, cl
   if (!chapter) return "pending";
   let remotePage = Number(chapter.lastPageRead ?? 0);
   if (!Number.isInteger(remotePage) || remotePage < 0) return "pending";
+  // Marked unread after finishing it: reading again from the start is not a conflict.
+  if (chapter.isRead === false && remotePage >= local.pageCount - 1 && remotePage > local.lastPage) remotePage = -1;
   if (remotePage > local.lastPage) return ahead(local);
   const completed = local.readerCompleted ?? (local.lastPage >= local.pageCount - 1);
   if (remotePage < local.lastPage || (completed && chapter.isRead === false)) {

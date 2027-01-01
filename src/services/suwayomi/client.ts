@@ -146,7 +146,7 @@ export class SuwayomiClient {
     }catch{/* not linked, offline or an older server */}
   }
   async trackRecords(mangaId:number):Promise<Record<string,unknown>[]>{
-    const data=await this.graphql<{trackRecords:{nodes:Record<string,unknown>[]}}>('query OharaTrackRecords($id:Int!){trackRecords(filter:{mangaId:{equalTo:$id}},first:50){nodes{id trackerId title status lastChapterRead totalChapters displayScore remoteUrl}}}',{id:mangaId});
+    const data=await this.graphql<{trackRecords:{nodes:Record<string,unknown>[]}}>('query OharaTrackRecords($id:Int!){trackRecords(filter:{mangaId:{equalTo:$id}},first:50){nodes{id trackerId remoteId title status lastChapterRead totalChapters displayScore remoteUrl}}}',{id:mangaId});
     return data.trackRecords?.nodes||[];
   }
   async searchTracker(trackerId:number,query:string):Promise<Record<string,unknown>[]>{

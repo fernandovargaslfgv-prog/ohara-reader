@@ -10,7 +10,7 @@ import { languageName } from '@/services/suwayomi/extensions';
 
 
 import ContinueRail from '@/components/explore/ContinueRail';
-import { chapterText, genreNames, imagePath, metadataValues, percent, statusText } from '@/services/workText';
+import { chapterText, genreNames, imagePath, metadataValues, percent, startPage, statusText } from '@/services/workText';
 import { refreshWidget } from '@/services/readingWidget';
 import UpdateNotice from '@/components/UpdateNotice';
 import { incognito } from '@/services/incognito';
@@ -33,14 +33,17 @@ import { completed, goesFirst, loanOf, missingRanges, noteFailure, originalWork,
 import { adoptLoans, shareLoan, sharedLoan } from '@/services/suwayomi/sharedLoans';
 import { upToDate } from '@/services/suwayomi/upNext';
 import { useUpNext } from '@/components/explore/useUpNext';
-import { suwayomiPrepare } from '@/services/offline/queue';
+import { subscribe, suwayomiPrepare } from '@/services/offline/queue';
+import { groupRepeated } from '@/services/suwayomi/duplicates';
+import GapNotice from '@/components/explore/GapNotice';
+import { matchSaved } from '@/services/offline/saved';
 import { keepAhead } from '@/services/offline/ahead';
 import { faults, healthyFirst, isSourceFault, reportSource } from '@/services/suwayomi/sourceHealth';
 import { SlidersHorizontal,Layers } from 'lucide-react';
 import SuwayomiImage from '@/components/SuwayomiImage';
 import { DesktopRail, MobileNavigation } from '@/components/PrimaryNavigation';
 import { Button, ButtonLink } from '@/components/ui/Button';
-import { chapterKey, ensureOfflineOwner, getOfflineChapter, loadOfflinePage } from "@/services/offline/storage";
+import { chapterKey, ensureOfflineOwner, listOfflineChapters, loadOfflinePage } from "@/services/offline/storage";
 import { reconcileSuwayomiOfflineProgress } from "@/services/offline/suwayomiProgressSync";
 import { readLibraryCache, writeLibraryCache } from "@/services/suwayomi/libraryCache";
 
@@ -185,7 +188,18 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  }
  const [limit,setLimit]=useState(40)
  const [explicitSort,setExplicitSort]=useState(false)
- const filteredChapters=chapters.filter(c=>filter==='Todos'||(filter==='Leídos'?c.isRead:filter==='No leídos'?!c.isRead:c.isDownloaded)).sort((a,b)=>(order?1:-1)*(Number(a.chapterNumber)-Number(b.chapterNumber)));
+ const repeats=mode==='library'&&groupRepeated(items,new Map()).length>0
+ // Chapters kept on this device, also those their source has withdrawn since.
+ const [kept,setKept]=useState<Set<string>>(()=>new Set())
+ useEffect(()=>{
+  if(!manga||chapter)return
+  let active=true
+  const check=()=>void listOfflineChapters(offlineOwner||ensureOfflineOwner()).then(all=>{if(active)setKept(new Set(matchSaved(all.filter(c=>c.status==='complete'&&c.serverId===server.url&&c.workId===String(manga.id)),chapters.map(c=>({id:String(c.id),number:Number(c.chapterNumber)}))).keys()))}).catch(()=>undefined)
+  check()
+  const off=subscribe(job=>{if(job?.status==='complete')check()})
+  return()=>{active=false;off()}
+ },[manga?.id,chapters,chapter,offlineOwner,server.url])
+ const filteredChapters=chapters.filter(c=>filter==='Todos'||(filter==='Leídos'?c.isRead:filter==='No leídos'?!c.isRead:c.isDownloaded||kept.has(String(c.id)))).sort((a,b)=>(order?1:-1)*(Number(a.chapterNumber)-Number(b.chapterNumber)));
 
 
 
@@ -321,8 +335,8 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  if(Boolean(data.manga?.inLibrary)&&categories.length===0){void client.categories().then(categoryData=>setCategories(asRows(categoryData.categories?.nodes).map(x=>({id:String(x.id),name:String(x.name||''),isDefaultCategory:Boolean(x.isDefaultCategory)})))).catch(()=>undefined)}setManga(current=>current&&String(current.id)===String(item.id)?{...current,...data.manga,sourceId:source,...((last as Row|undefined)?.borrowed?{lastReadChapter:last}:{})}:current);if(!adoptLoans(server.url,[{...data.manga,id:item.id,sourceId:source}])&&loanOf(server.url,item.id)?.fill&&!sharedLoan(data.manga))void shareLoan(client,server.url,item.id);const own=asRows(data.chapters);setChapters(own);const all=await fillIn(own,Number(item.id));if(all!==own&&request===detailRequest.current)setChapters(all)}catch(e){if(request!==detailRequest.current)return;setError(e instanceof Error?e.message:(es?'No se pudieron cargar los capítulos':'Could not load chapters'))}finally{if(request===detailRequest.current)setBusy(false)}}
  const autoOpened=useRef('');useEffect(()=>{const linked=new URLSearchParams(location.search).get('chapterId');if(mode==='home'&&ready&&linked&&!autoOpened.current){const asked=new URLSearchParams(location.search);autoOpened.current=linked;history.replaceState(history.state,'','/');void openLinked({id:Number(asked.get('mangaId')),sourceId:asked.get('sourceId')||'',title:''},linked);return}const requestedManga=new URLSearchParams(location.search).get('mangaId'),requestedSource=new URLSearchParams(location.search).get('sourceId');if(mode!=='explore'||!ready||!requestedManga||!requestedSource||requestedSource!==sourceId)return;const key=`${server.url}:${requestedSource}:${requestedManga}`;if(autoOpened.current===key)return;autoOpened.current=key;void openManga({id:Number(requestedManga),sourceId:requestedSource,title:''})},[mode,ready,sourceId,server.url,manga]);
  async function toggleLibrary(){if(!manga)return;const inLibrary=Boolean(manga.inLibrary);setBusy(true);setLibraryBusy(true);setError('');try{await client.updateLibrary(Number(manga.id),!inLibrary);setManga({...manga,inLibrary:!inLibrary});setNotice(es?(!inLibrary?'Añadido a tu biblioteca':'Quitado de tu biblioteca'):(!inLibrary?'Added to your library':'Removed from your library'));if((mode==='library'||mode==='home')&&inLibrary)setItems(items.filter(x=>Number(x.id)!==Number(manga.id)))}catch(e){setError(e instanceof Error?e.message:(es?'No se pudo actualizar la biblioteca':'Could not update library'))}finally{setBusy(false);setLibraryBusy(false)}}
- async function updateChapterState(item:Row,change:{isRead?:boolean;isBookmarked?:boolean}){/* Unread starts over: the old page would still show it as finished. */const patch=change.isRead===false?{...change,lastPageRead:0}:change;const id=Number(item.id);if(!Number.isSafeInteger(id)||id<=0)return;setBusy(true);setError('');try{await client.action('chapters.update',{ids:[id],patch});if(patch.isRead&&manga)void client.trackRead(Number(manga.id));setChapters(current=>current.map(ch=>Number(ch.id)===id?{...ch,...patch}:ch));setNotice(es?'Capítulo actualizado':'Chapter updated');return true}catch(e){setError(e instanceof Error?e.message:(es?'No se pudo actualizar el capítulo':'Could not update chapter'))}finally{setBusy(false)}}
- async function bulkUpdateChapterRead(isRead:boolean){const ids=Array.from(selectedChapterIds).map(Number).filter(id=>Number.isSafeInteger(id)&&id>0).slice(0,500);if(!ids.length)return;setBusy(true);setError('');try{const patch=isRead?{isRead}:{isRead,lastPageRead:0};await client.action('chapters.update',{ids,patch});if(isRead&&manga)void client.trackRead(Number(manga.id));const selected=new Set(ids.map(String));setChapters(current=>current.map(ch=>selected.has(String(ch.id))?{...ch,...patch}:ch));setSelectedChapterIds(new Set());setSelectionMode(false);setNotice(es?`${ids.length} capítulos actualizados en Suwayomi.`:`${ids.length} chapters updated in Suwayomi.`)}catch(e){setError(e instanceof Error?e.message:(es?'No se pudieron actualizar los capítulos':'Could not update chapters'))}finally{setBusy(false)}}
+ async function updateChapterState(item:Row,patch:{isRead?:boolean;isBookmarked?:boolean}){const id=Number(item.id);if(!Number.isSafeInteger(id)||id<=0)return;setBusy(true);setError('');try{await client.action('chapters.update',{ids:[id],patch});if(patch.isRead&&manga)void client.trackRead(Number(manga.id));setChapters(current=>current.map(ch=>Number(ch.id)===id?{...ch,...patch}:ch));setNotice(es?'Capítulo actualizado':'Chapter updated');return true}catch(e){setError(e instanceof Error?e.message:(es?'No se pudo actualizar el capítulo':'Could not update chapter'))}finally{setBusy(false)}}
+ async function bulkUpdateChapterRead(isRead:boolean){const ids=Array.from(selectedChapterIds).map(Number).filter(id=>Number.isSafeInteger(id)&&id>0).slice(0,500);if(!ids.length)return;setBusy(true);setError('');try{await client.action('chapters.update',{ids,patch:{isRead}});if(isRead&&manga)void client.trackRead(Number(manga.id));const selected=new Set(ids.map(String));setChapters(current=>current.map(ch=>selected.has(String(ch.id))?{...ch,isRead}:ch));setSelectedChapterIds(new Set());setSelectionMode(false);setNotice(es?`${ids.length} capítulos actualizados en Suwayomi.`:`${ids.length} chapters updated in Suwayomi.`)}catch(e){setError(e instanceof Error?e.message:(es?'No se pudieron actualizar los capítulos':'Could not update chapters'))}finally{setBusy(false)}}
  async function enqueueServerDownload(item:Row){const id=Number(item.id);if(!Number.isSafeInteger(id)||id<=0||item.isDownloaded)return;setBusy(true);setError('');try{await client.action('downloads.enqueue',{ids:[id]});setChapters(current=>current.map(ch=>Number(ch.id)===id?{...ch,serverQueued:true}:ch));setNotice(es?'Añadido a la cola de Suwayomi. Esta copia permanece en el servidor.':'Added to Suwayomi queue. This copy stays on the server.')}catch(e){setError(e instanceof Error?e.message:(es?'No se pudo poner en cola':'Could not queue chapter'))}finally{setBusy(false)}}
  const prepared=useRef<{id:unknown;result:Awaited<ReturnType<typeof client.chapterPages>>}|null>(null)
  async function prefetch(id:string,signal:AbortSignal){
@@ -387,7 +401,7 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  function showPages(item:Row,paths:string[],edge?:ChapterEdge){
   visible.current=null
   // Reading on from the previous chapter: a finished one starts over instead of showing its last page.
-  const saved=Number(readPending(Number(item.id))?.page??item.lastPageRead??0)
+  const saved=Number(readPending(Number(item.id))?.page??startPage(item))
   const resume=edge==='end'?paths.length-1:item.isRead&&(edge==='start'||saved>=paths.length-1)?0:saved
   setPages(paths);setChapter(item);setPageIndex(Math.min(paths.length-1,Math.max(0,Number(resume))))
  }
@@ -400,9 +414,9 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  async function savedPages(item:Row,work:Row|null):Promise<string[]>{
   const owner=offlineOwner||ensureOfflineOwner()
   if(!owner||!work)return[]
-  const id=chapterKey({ownerId:owner,provider:"suwayomi",serverId:server.url,sourceId:String(work.sourceId||sourceId),workId:String(work.id||""),chapterId:String(item.id)})
-  const saved=await getOfflineChapter(id,owner).catch(()=>null)
-  return saved?.status==='complete'?saved.pages.map((_,index)=>SAVED+index+':'+id):[]
+  const mine=(await listOfflineChapters(owner).catch(()=>[])).filter(c=>c.status==='complete'&&c.serverId===server.url&&c.workId===String(work.id||''))
+  const saved=matchSaved(mine,[{id:String(item.id),number:item.chapterNumber==null?undefined:Number(item.chapterNumber)}]).get(String(item.id))
+  return saved?saved.pages.map((_,index)=>SAVED+index+':'+saved.id):[]
  }
  function loadPage(path:string,signal?:AbortSignal){
   if(!path.startsWith(SAVED))return client.image(path,signal)
@@ -442,7 +456,7 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  useEffect(()=>{
   if(!chapter||!manga?.inLibrary||incognito())return
   const work={id:String(manga.id),sourceId:String(manga.sourceId||sourceId),title:String(manga.title||'')},current=String(chapter.id)
-  const timer=setTimeout(()=>{const rows=chaptersNow.current;void keepAhead(client,server.url,work,rows.map(c=>({id:String(c.id),isRead:Boolean(c.isRead),title:chapterText(c),pageCount:Number(c.pageCount)||0})),chapterOptions(rows),current).catch(()=>undefined)},4000)
+  const timer=setTimeout(()=>{const rows=chaptersNow.current;void keepAhead(client,server.url,work,rows.map(c=>({id:String(c.id),isRead:Boolean(c.isRead),number:Number(c.chapterNumber),title:chapterText(c),pageCount:Number(c.pageCount)||0})),chapterOptions(rows),current).catch(()=>undefined)},4000)
   return()=>clearTimeout(timer)
  },[chapter?.id,manga?.id,manga?.inLibrary])
  const saveTimer=useRef(0)
@@ -487,6 +501,15 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
    if(target)await openChapter(target,true,undefined,item)
   }catch{/* The work page already shows the problem. */}
  }
+ const workOpen=Boolean(manga)&&!chapter
+ useEffect(()=>{
+  // Back closes the work instead of leaving the page under it.
+  if(!workOpen){if(!manga&&location.hash==='#ohara-work')history.back();return}
+  if(location.hash!=='#ohara-work')history.pushState({oharaWork:true},'','#ohara-work')
+  const leave=()=>{if(location.hash==='#ohara-work'||location.hash==='#ohara-reader')return;detailRequest.current++;stopRescue();setError('');setBusy(false);setMenu('');setManga(null)}
+  window.addEventListener('popstate',leave)
+  return()=>window.removeEventListener('popstate',leave)
+ },[workOpen,!manga]);
  const closeReader=()=>{flush();stopRescue();setError('');if(directResume.current){detailRequest.current++;setBusy(false);setManga(null)}setChapter(null);setPages([]);setPageIndex(0)};
  useEffect(()=>{if(!chapter||!pages.length||!offlineOwner||!manga)return;let active=true;const id=chapterKey({ownerId:offlineOwner,provider:"suwayomi",serverId:server.url,sourceId:String(manga.sourceId||sourceId),workId:String(manga.id||""),chapterId:String(chapter.id)});void reconcileSuwayomiOfflineProgress(offlineOwner,id,server,client).then(result=>{if(!active)return;if(result==="conflict")setNotice(es?"Suwayomi tiene un avance más reciente; se conserva el cambio offline pendiente.":"Suwayomi has a newer position; the offline change remains pending.");else if(result==="pending")setNotice(es?"El avance aún no se confirma y permanece pendiente.":"Progress is not confirmed yet and remains pending.")}).catch(()=>{if(active)setNotice(es?"No se pudo confirmar el progreso; sigue pendiente para reintentar.":"Progress could not be confirmed and remains pending for retry.")});return()=>{active=false}},[chapter,pages.length,offlineOwner,manga,server,sourceId,client,es]);
 
@@ -530,8 +553,8 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  {menu==='download'&&<div><header>{tr('Descargar','Download')}<button aria-label={tr('Cerrar','Close')} onClick={()=>setMenu('')}>×</button></header><button onClick={()=>{setBatch('one');setMenu('')}}>{tr('Descargar capítulo','Download chapter')}</button><button onClick={()=>{setBatch('all');setMenu('')}}>{tr('Descargar todos','Download all')}</button></div>}
  {menu==='sort'&&<div><header>{tr('Ordenar y filtrar','Sort and filter')}<button aria-label={tr('Cerrar','Close')} onClick={()=>setMenu('')}>×</button></header><section>{['Más recientes','Más antiguos'].map((v,i)=><button key={v} aria-pressed={order===Boolean(i)} onClick={()=>{setOrder(Boolean(i));setExplicitSort(true)}}>{tr(v,i?'Oldest':'Newest')}</button>)}</section>{['Todos','No leídos','Leídos','Descargados'].map(v=><button key={v} aria-pressed={filter===v} onClick={()=>{setFilter(v);setLimit(40);setMenu('')}}>{tr(v,({Todos:'All','No leídos':'Unread','Leídos':'Read','Descargados':'Downloaded'} as Record<string,string>)[v])}</button>)}<button type="button" onClick={()=>{setMenu('');setSelectionMode(value=>!value);setSelectedChapterIds(new Set())}} className="min-h-11 px-3 text-sm text-zinc-300 hover:text-white">{selectionMode?(es?'Cancelar':'Cancel'):(es?'Seleccionar':'Select')}</button></div>}</header>{filter==='Todos'&&!busy&&<ChapterGaps key={String(manga.id)} client={client} server={server.url} title={String(manga.title||'')} sourceId={String(manga.sourceId||sourceId)} ranges={missingRanges(chapters)} loan={loanOf(server.url,manga.id)?.fill?loanOf(server.url,manga.id):undefined} onAdd={found=>void addFilling(found)} onRemove={removeFilling}/>}{selectionMode&&chapters.length>0&&<div className="mb-3 flex flex-wrap items-center gap-2 border border-white/10 bg-white/[.025] p-3"><span className="mr-auto text-sm text-zinc-300">{selectedChapterIds.size} {es?'seleccionados':'selected'}</span><button type="button" onClick={()=>setSelectedChapterIds(new Set(chapters.slice(0,500).map(c=>String(c.id))))} disabled={busy||chapters.length===0} className="min-h-11 px-3 text-sm text-zinc-300 disabled:opacity-40">{es?'Seleccionar todos':'Select all'}</button><Button variant="secondary" size="md" disabled={busy||!selectedChapterIds.size} onClick={()=>void bulkUpdateChapterRead(true)}>{es?'Marcar leídos':'Mark read'}</Button><Button variant="ghost" size="md" disabled={busy||!selectedChapterIds.size} onClick={()=>void bulkUpdateChapterRead(false)}>{es?'Marcar sin leer':'Mark unread'}</Button></div>}{busy&&chapters.length===0&&<div role="status" className="mb-4 flex min-h-16 items-center gap-3 border border-white/10 bg-white/[.025] px-4 text-sm text-zinc-300"><LoaderCircle size={18} className="animate-spin text-red-400"/><span>{es?'Cargando capítulos desde la fuente. Algunas extensiones pueden tardar unos segundos…':'Loading chapters from the source. Some extensions may take a few seconds…'}</span></div>}{!busy&&chapters.length===0&&<div className="mb-4 border border-white/10 bg-white/[.025] p-4"><p className="text-sm text-zinc-300">{es?'Esta fuente no devolvió capítulos.':'This source did not return any chapters.'}</p><Button variant="ghost" size="md" disabled={busy} onClick={()=>void openManga(manga)} className="mt-2">{es?'Reintentar':'Retry'}</Button></div>}{batch&&offlineOwner&&chapters.length>0&&<details open className="or-batch-details mb-4"><summary>{es?"Descargar varios capítulos":"Download multiple chapters"}</summary><div className="mt-3"><OfflineChapterBatch key={batch} selectAll={true} provider="suwayomi" serverId={server.url} sourceId={String(manga.sourceId||sourceId)} workId={String(manga.id||'')} ownerId={offlineOwner} chapters={(batch==="one"&&currentChapter?[currentChapter]:chapters).map(c=>({id:String(c.id),title:String(c.name||`Chapter ${c.chapterNumber}`),pageCount:Number(c.pageCount||0)}))} prepare={suwayomiPrepare(client,server.url)} onOpen={id=>{const item=chapters.find(c=>String(c.id)===id);if(item)void openChapter(item)}}/></div></details>}<div className="grid gap-2">{shownChapters.map((c,index)=><div key={String(c.id)} className="chapter-row" data-current={currentChapter?.id===c.id}>{selectionMode&&<input type="checkbox" aria-label={(es?'Seleccionar capítulo ':'Select chapter ')+String(c.name||c.chapterNumber||'')} checked={selectedChapterIds.has(String(c.id))} disabled={busy} onChange={event=>setSelectedChapterIds(current=>{const next=new Set(current);if(event.target.checked){if(next.size<500)next.add(String(c.id))}else next.delete(String(c.id));return next})} className="ml-3 size-5 shrink-0 accent-red-500"/>}<button className="chapter-open" disabled={busy} onClick={()=>void openChapter(c)}>
  <ChapterThumb id={chapterKey({ownerId:offlineOwner,provider:"suwayomi",serverId:server.url,sourceId:String(manga.sourceId||sourceId),workId:String(manga.id),chapterId:String(c.id)})} owner={offlineOwner} client={client} chapterId={Number(c.id)} firstPage={Number(c.pageCount)>0&&Number.isInteger(c.sourceOrder)?'/api/v1/manga/'+Number(c.mangaId||manga.id)+'/chapter/'+Number(c.sourceOrder)+'/page/0':undefined} number={String(c.chapterNumber??index+1)}/>
- <span><strong>{chapterText(c)}</strong><small>{c.borrowed?String(c.borrowed)+' · ':''}{String(c.name||'').replace(/^(?:#|cap[ií]tulo |cap\. )?\d+(?:\.\d+)?\s*[-:]\s*/i,'')}</small>
- {(Number(c.lastPageRead)>0||c.isRead===true)&&percent(c)!=null&&<span className="reading-meter"><progress max={100} value={percent(c)??0}/>{percent(c)}%</span>}</span>
+ <span><strong>{chapterText(c)}{kept.has(String(c.id))&&<em className="chapter-kept"><Check size={12}/>{tr('Guardado','Saved')}</em>}</strong><small>{c.borrowed?String(c.borrowed)+' · ':''}{String(c.name||'').replace(/^(?:#|cap[ií]tulo |cap\. )?\d+(?:\.\d+)?\s*[-:]\s*/i,'')}</small>
+ {(startPage(c)>0||c.isRead===true)&&percent(c)!=null&&<span className="reading-meter"><progress max={100} value={percent(c)??0}/>{percent(c)}%</span>}</span>
  {openingChapterId===String(c.id)&&<LoaderCircle className="animate-spin"/>}</button>
  {selectionMode&&<><button type="button" disabled={busy} onClick={()=>void updateChapterState(c,{isRead:!Boolean(c.isRead)})} aria-label={c.isRead?(es?'Marcar como sin leer':'Mark unread'):(es?'Marcar como leído':'Mark read')} title={c.isRead?(es?'Marcar como sin leer':'Mark unread'):(es?'Marcar como leído':'Mark read')} className={'grid min-h-11 min-w-11 shrink-0 place-items-center '+(c.isRead?'text-emerald-300':'text-zinc-500 hover:text-white')}><Check size={17}/></button></>}
  {currentChapter?.id===c.id&&!selectionMode?<button aria-label={tr('Leer capítulo','Read chapter')} className="resume" onClick={()=>void openChapter(c)}><Play size={16} fill="white"/></button>:<button type="button" disabled={busy||Boolean(c.isDownloaded||c.serverQueued)} onClick={()=>void enqueueServerDownload(c)} aria-label={c.isDownloaded||c.serverQueued?(es?'Descargado en Suwayomi':'Downloaded on Suwayomi'):(es?'Descargar en servidor Suwayomi':'Download to Suwayomi server')} title={c.isDownloaded?(es?'En el servidor':'On server'):(es?'Cola de Suwayomi':'Suwayomi queue')} className="grid min-h-11 min-w-11 shrink-0 place-items-center text-zinc-500 hover:text-red-300 disabled:opacity-40"><Download size={17}/></button>}</div>)}</div>{filteredChapters.length>limit&&<button className="w-full py-4" onClick={()=>setLimit(n=>n+40)}>{tr('Mostrar más capítulos','Show more chapters')}</button>}</section>}</>}
@@ -547,6 +570,7 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  <button aria-pressed={mode==='explore'&&exploreTab==='sources'} onClick={()=>{if(mode==='explore')showSources();else location.assign('/?view=explore&tab=sources')}}><Layers/>{tr('Fuentes','Sources')}</button></nav></>}
 
 
+ {(mode==='home'||mode==='library')&&ready&&<GapNotice client={client} server={server.url}/>}
  {(mode==='home'||mode==='library')&&recent.length>0&&<ContinueRail client={client} url={server.url} works={recent} next={following} onRead={(item,last)=>void continueReading(item,last)} onOpen={item=>void openManga(item)}/>}
 
  {(mode==='home'||mode==='library')&&ready&&<section className="or-library-section" aria-label={es?'Mi biblioteca':'My library'}>
@@ -560,6 +584,7 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
    <label className="sr-only" htmlFor="library-sort">{es?'Ordenar biblioteca':'Sort library'}</label><select id="library-sort" value={sortMode} onChange={e=>setSortMode(e.target.value as typeof sortMode)}><option value="recent">{es?'Recientes':'Recent'}</option><option value="title">{es?'Título':'Title'}</option><option value="unread">{es?'Sin leer (cargados)':'Unread (loaded)'}</option></select>
   </form>}
  {mode==='library'&&<a className="library-gaps" href="/settings/gaps">{tr('Capítulos que faltan','Missing chapters')}<ChevronRight size={17}/></a>}
+ {mode==='library'&&repeats&&<a className="library-gaps" href="/settings/repeated">{tr('Obras repetidas','Repeated titles')}<ChevronRight size={17}/></a>}
  {mode==='library'&&<details><summary>{tr('Actualizar biblioteca','Update library')}</summary><SuwayomiUpdateManager client={client} onFinished={()=>void refreshLibraryAfterUpdate()}/></details>}</section>}
  {mode==='featured'&&ready&&sourceList.length>0&&<div className="or-featured-source"><Flame size={16}/><span>{es?'Popular de':'Popular from'}</span><select aria-label={es?'Fuente de destacados':'Featured source'} value={sourceId} onChange={event=>{setItems([]);setFilterChanges({});setSourceId(event.target.value)}}>{sourceList.map(source=><option key={source.id} value={source.id}>{source.displayName||source.name} · {source.lang.toUpperCase()}</option>)}</select></div>}
  {mode==='creators'&&ready&&!creatorFilter&&<section className="or-creators-list"><div className="or-library-heading"><h2>{es?'De tu biblioteca':'From your library'}</h2><span className="or-library-count">{creatorEntries.length}</span></div>{creatorEntries.map(creator=><button type="button" key={creator.name} onClick={()=>setCreatorFilter(creator.name)} className="or-creator-row"><span className="or-creator-mark">{creator.name.slice(0,1).toUpperCase()}</span><span className="or-creator-name">{creator.name}</span><span className="or-creator-count">{creator.count} {es?'series':'series'}</span><ChevronRight size={17}/></button>)}{creatorEntries.length===0&&<p className="or-creator-empty">{es?'Suwayomi no ha devuelto autor o artista en los mangas cargados.':'Suwayomi has not returned author or artist metadata for loaded manga.'}</p>}</section>}

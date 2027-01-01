@@ -49,6 +49,7 @@ class ReadingWidget : AppWidgetProvider() {
       if (work == null) {
         views.setTextViewText(R.id.widget_title, context.getString(R.string.app_name))
         views.setTextViewText(R.id.widget_chapter, context.getString(R.string.widget_empty))
+        views.setViewVisibility(R.id.widget_logo, View.VISIBLE)
         views.setViewVisibility(R.id.widget_cover, View.GONE)
       } else {
         views.setTextViewText(R.id.widget_title, work.optString("title"))
@@ -56,6 +57,7 @@ class ReadingWidget : AppWidgetProvider() {
         val cover = runCatching {
           Base64.decode(work.optString("cover"), Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         }.getOrNull()
+        views.setViewVisibility(R.id.widget_logo, if (cover == null) View.VISIBLE else View.GONE)
         views.setViewVisibility(R.id.widget_cover, if (cover == null) View.GONE else View.VISIBLE)
         if (cover != null) views.setImageViewBitmap(R.id.widget_cover, cover)
         open.action = Intent.ACTION_VIEW

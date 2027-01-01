@@ -4,7 +4,8 @@ import { useI18n } from "@/i18n";
 import { MobileNavigation } from "@/components/PrimaryNavigation";
 import SuwayomiImage from "@/components/SuwayomiImage";
 import type { SuwayomiClient } from "@/services/suwayomi/client";
-import { faults, healthyFirst, reportSource } from "@/services/suwayomi/sourceHealth";
+import RestingSources from "@/components/explore/RestingSources";
+import { reportSource, worthAsking } from "@/services/suwayomi/sourceHealth";
 import { migrateManga } from "@/services/suwayomi/migrate";
 
 type Row = Record<string, unknown>;
@@ -37,8 +38,8 @@ export default function GlobalSearch({ client, url }: { client: SuwayomiClient; 
     if (!text) return;
     try {
       const installed = (await client.sources()).sources.nodes.filter(s => /^\d+$/.test(String(s.id)) && String(s.id) !== "0").map(s => ({ ...s, id: String(s.id) }) as Row & { id: string });
-      // The reader's own language first, sources that failed recently last.
-      const sources = healthyFirst([...installed].sort((a, b) => Number(String(b.lang).startsWith(locale)) - Number(String(a.lang).startsWith(locale))), faults(url));
+      // The reader's own language first, sources that failed recently last and those that keep failing left out.
+      const sources = worthAsking([...installed].sort((a, b) => Number(String(b.lang).startsWith(locale)) - Number(String(a.lang).startsWith(locale))), url);
       if (current !== run.current) return;
       setProgress({ done: 0, total: sources.length, failed: 0 });
       const worker = async () => {
@@ -50,7 +51,7 @@ export default function GlobalSearch({ client, url }: { client: SuwayomiClient; 
             if (current !== run.current) return;
             const group = { id: String(source.id), name: String(source.displayName || source.name), items };
             if (items.length) setGroups(list => [...list, group]);
-          } catch (error) { failed = 1; reportSource(url, source.id, error instanceof Error ? error.message : String(error)); }
+          } catch (error) { failed = 1; reportSource(url, source.id, error instanceof Error ? error.message : String(error), String(source.displayName || source.name)); }
           if (current === run.current) setProgress(p => ({ ...p, done: p.done + 1, failed: p.failed + failed }));
         }
       };
@@ -85,6 +86,7 @@ export default function GlobalSearch({ client, url }: { client: SuwayomiClient; 
       </form>
       {from > 0 && <label className="mt-3 flex min-h-12 items-center gap-3 text-sm text-zinc-300"><input type="checkbox" className="size-5 accent-red-500" checked={removeOld} onChange={event => setRemoveOld(event.target.checked)} />{es ? "Quitar la entrada anterior de la biblioteca" : "Remove the old entry from the library"}</label>}
       {progress.total > 0 && <p role="status" className="mt-3 text-xs text-zinc-400">{es ? "Fuentes consultadas" : "Sources searched"}: {progress.done}/{progress.total}{progress.failed ? ` · ${progress.failed} ${es ? "sin respuesta" : "did not answer"}` : ""}</p>}
+      {progress.done === progress.total && <RestingSources server={url} onWake={() => void search(query)} />}
       {message && <p role="alert" className="mt-3 text-sm text-amber-200">{message}</p>}
       {groups.map(group => <section key={group.id} className="mt-6">
         <h2 className="text-sm font-semibold text-zinc-300">{group.name}</h2>

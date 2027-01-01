@@ -40,7 +40,7 @@ export function LibraryPage() {
   }
   return <>
     <Scope kind="user">{t("Tu cuenta de Suwayomi", "Your Suwayomi account")}</Scope>
-    <Card><Row title={t("Capítulos que faltan", "Missing chapters")} detail={t("Obras cuya fuente se salta capítulos", "Titles whose source skips chapters")} href="/settings/gaps" /></Card>
+    <Card><Row title={t("Capítulos que faltan", "Missing chapters")} detail={t("Obras cuya fuente se salta capítulos", "Titles whose source skips chapters")} href="/settings/gaps" /><Row title={t("Obras repetidas", "Repeated titles")} detail={t("Une en una sola las que tienes de varias fuentes", "Merges into one those you have from several sources")} href="/settings/repeated" /></Card>
     {alertsAvailable() && <>
       <Label>{t("Avisos en este dispositivo", "Alerts on this device")}</Label>
       <Card>

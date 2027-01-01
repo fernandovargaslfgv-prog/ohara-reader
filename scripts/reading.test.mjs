@@ -68,6 +68,7 @@ test('missing chapters are found and completed without replacing any', async () 
   assert.deepEqual(all.map(c => c.id), [10, 40, 101, 102, 103]);
   assert.ok(all.slice(2).every(c => c.borrowed === 'Otra' && c.mangaId === 9));
   assert.deepEqual(completed(all, other, { mangaId: 9, source: 'Otra' }).length, 5, 'completing twice adds nothing');
+  assert.deepEqual(completed(list(1, 2), other, { mangaId: 9, source: 'Otra' }).map(c => c.chapterNumber), [1, 2, 2.5, 3], 'newer chapters of the other source are listed too');
   const hour = 3600000, now = 100 * hour;
   assert.ok(!goesFirst({ failures: [now - hour] }, now));
   assert.ok(!goesFirst({ failures: [now - 20 * hour, now - hour] }, now));
@@ -103,4 +104,48 @@ test('a genre has one name however the source writes it', async () => {
   assert.equal(genreNames(['accion', 'Acción', 'ACTION', 'Battle / Action']).length, 1);
   assert.equal(genreNames(['harem', 'Harem']).length, 1);
   assert.deepEqual(genreNames(['algo raro']), ['Algo raro']);
+});
+test('a download is still found when its source withdraws the chapter', async () => {
+  const { matchSaved, savedNumber } = await vite.ssrLoadModule('/src/services/offline/saved.ts');
+  assert.equal(savedNumber('86 · Cap. 12.5'), 12.5);
+  assert.equal(savedNumber('Dandadan · Cap. 254'), 254);
+  assert.equal(savedNumber('Obra · Prólogo'), null);
+  const rows = [{ id: '900', number: 254 }, { id: '7', number: 7 }];
+  const old = { chapterId: '254x', title: 'Dandadan · Cap. 254' }, own = { chapterId: '7', title: 'Dandadan · Cap. 7' };
+  const found = matchSaved([old, own], rows);
+  assert.equal(found.get('900'), old); assert.equal(found.get('7'), own);
+  const exact = { chapterId: '900', title: 'Dandadan · Cap. 254' };
+  assert.equal(matchSaved([exact, old], rows).get('900'), exact); assert.equal(matchSaved([old, exact], rows).get('900'), exact);
+});
+test('only the same title in the same language is a repeated work', async () => {
+  const { groupRepeated, afterMerge } = await vite.ssrLoadModule('/src/services/suwayomi/duplicates.ts');
+  const work = (id, title, lang) => ({ id, title, source: { name: 'F' + id, lang } });
+  const list = (read, ...n) => n.map(x => ({ id: x, chapterNumber: x, isRead: read.includes(x) }));
+  const chapters = new Map([['1', list([1, 2], 1, 2, 9)], ['2', list([], 1, 2, 3, 4, 5, 6, 7, 8)]]);
+  const groups = groupRepeated([work(1, 'ONE PIECE', 'es'), work(2, 'One Piece', 'es-419'), work(3, 'One Piece', 'en'), work(4, 'One Piece (color)', 'es')], chapters);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].copies.map(c => c.work.id), [2, 1], 'the longest list first');
+  const [long, short] = groups[0].copies;
+  assert.deepEqual([afterMerge(long, [short]).filler, afterMerge(long, [short]).lost], [short, 0], 'its newer chapter is not lost');
+  assert.deepEqual([afterMerge(short, [long]).filler, afterMerge(short, [long]).lost], [long, 0]);
+  const sick = groupRepeated([{ ...work(1, 'One Piece', 'es'), sourceId: 'x' }, { ...work(2, 'One Piece', 'es'), sourceId: 'y' }], chapters, { y: {} })[0].copies;
+  assert.deepEqual(sick.map(c => c.work.id), [1, 2], 'a source that does not answer is never the first choice');
+  assert.equal(afterMerge(sick[0], [sick[1]]).filler, undefined, 'nor completes the other');
+  const same = { ...long };
+  assert.deepEqual(afterMerge(long, [same]), { filler: undefined, lost: 0 });
+});
+test('a source rests after two failures in a row, at once when it cannot work', async () => {
+  const store = {}, before = [Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), Object.getOwnPropertyDescriptor(globalThis, 'navigator')];
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+  try {
+    const { reportSource, resting, wakeSources, worthAsking } = await vite.ssrLoadModule('/src/services/suwayomi/sourceHealth.ts');
+    const ids = () => worthAsking([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 's').map(x => x.id).join('');
+    reportSource('s', 'a', 'HTTP 500'); assert.equal(ids(), 'bca', 'one failure only goes last');
+    reportSource('s', 'a', 'HTTP 500'); assert.equal(ids(), 'bc');
+    reportSource('s', 'b', 'Hostname x not verified', 'B'); assert.equal(ids(), 'c'); assert.equal(resting('s').b.name, 'B');
+    reportSource('s', 'c', 'No se pudo conectar con Suwayomi'); assert.equal(ids(), 'c', 'the server being down is nobody else\'s fault');
+    reportSource('s', 'a'); assert.equal(ids(), 'ac');
+    wakeSources('s'); assert.equal(ids(), 'abc');
+  } finally { ['localStorage', 'navigator'].forEach((k, i) => before[i] ? Object.defineProperty(globalThis, k, before[i]) : delete globalThis[k]); }
 });

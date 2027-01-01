@@ -38,9 +38,12 @@ export function imagePath(value: unknown, base: string): string | null {
   if (typeof value !== "string" || !value) return null;
   try { const u = new URL(value, base); return ["http:", "https:"].includes(u.protocol) ? u.pathname : null; } catch { return null; }
 }
+/** Where to open a chapter. Unread but left on its last page means it was marked unread: it starts over.
+ * The server keeps the old page because changing it there would make this the last chapter read. */
+export const startPage = (c: Row) => { const page = Number(c.lastPageRead) || 0; return !c.isRead && Number(c.pageCount) > 0 && page >= Number(c.pageCount) - 1 ? 0 : page; };
 export function percent(c: Row) {
   if (c.isRead) return 100;
   if (!(Number(c.pageCount) > 0) || c.lastPageRead == null) return null;
-  return Math.max(0, Math.min(100, Math.round((Number(c.lastPageRead) + 1) * 100 / Number(c.pageCount))));
+  return Math.max(0, Math.min(100, Math.round((startPage(c) + 1) * 100 / Number(c.pageCount))));
 }
 export const chapterText = (c: Row) => c.chapterNumber != null && Number(c.chapterNumber) >= 0 ? tr("Cap. ", "Ch. ") + c.chapterNumber : String(c.name || "");

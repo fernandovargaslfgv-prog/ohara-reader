@@ -1,6 +1,6 @@
 import type { SuwayomiClient } from "./client";
 import { loanOf, saveLoan } from "./borrowed";
-import { faults, healthyFirst } from "./sourceHealth";
+import { reportSource, worthAsking } from "./sourceHealth";
 import { otherTitles, sameTitle, searchable } from "@/services/catalog/titles";
 
 type Row = Record<string, unknown>;
@@ -12,8 +12,17 @@ const WORKERS = 4;
 const language = (lang: string) => lang.toLowerCase().split("-")[0];
 
 /** Finds the same work in one source, also under its other names. */
-async function matchIn(client: SuwayomiClient, sourceId: string, title: string, others: () => Promise<string[]>, stop: () => boolean): Promise<Row | undefined> {
-  const look = async (query: string) => (await client.browse(sourceId, "SEARCH", 1, query)).fetchSourceManga.mangas as Row[];
+async function matchIn(client: SuwayomiClient, server: string, source: Source, title: string, others: () => Promise<string[]>, stop: () => boolean): Promise<Row | undefined> {
+  const look = async (query: string) => {
+    try {
+      const { mangas } = (await client.browse(source.id, "SEARCH", 1, query)).fetchSourceManga;
+      reportSource(server, source.id);
+      return mangas as Row[];
+    } catch (error) {
+      reportSource(server, source.id, error instanceof Error ? error.message : String(error), source.displayName || source.name);
+      throw error;
+    }
+  };
   const among = (list: Row[], names: string[]) => list.find((m) => names.some((name) => sameTitle(m.title, name)));
   const first = await look(title), exact = among(first, [title]);
   if (exact || stop()) return exact;
@@ -27,12 +36,12 @@ async function matchIn(client: SuwayomiClient, sourceId: string, title: string, 
   return undefined;
 }
 /** The same work in the given sources, in order of preference. */
-export async function findWork(client: SuwayomiClient, sources: Source[], title: string, signal: AbortSignal): Promise<{ mangaId: number; title: string; source: string; inLibrary: boolean } | null> {
+export async function findWork(client: SuwayomiClient, server: string, sources: Source[], title: string, signal: AbortSignal): Promise<{ mangaId: number; title: string; source: string; inLibrary: boolean } | null> {
   let names: Promise<string[]> | undefined;
   const others = () => (names ??= otherTitles(title, signal));
   for (let at = 0; at < sources.length && !signal.aborted; at += WORKERS) {
     const hits = await Promise.all(sources.slice(at, at + WORKERS).map(async (source) => {
-      const match = await matchIn(client, source.id, title, others, () => signal.aborted).catch(() => undefined);
+      const match = await matchIn(client, server, source, title, others, () => signal.aborted).catch(() => undefined);
       return match ? { mangaId: Number(match.id), title: String(match.title), source: source.displayName || source.name, inLibrary: Boolean(match.inLibrary) } : null;
     }));
     const hit = hits.find((h) => h?.inLibrary) || hits.find(Boolean);
@@ -45,12 +54,12 @@ async function visit(client: SuwayomiClient, server: string, wanted: Wanted, sig
   const all = (await client.sources()).sources.nodes as unknown as Source[];
   const lang = language(all.find((s) => String(s.id) === wanted.sourceId)?.lang || "");
   if (!lang) return;
-  const queue = healthyFirst(all.filter((s) => String(s.id) !== wanted.sourceId && language(s.lang) === lang && String(s.id) !== "0"), faults(server));
+  const queue = worthAsking(all.filter((s) => String(s.id) !== wanted.sourceId && language(s.lang) === lang && String(s.id) !== "0"), server);
   let names: Promise<string[]> | undefined;
   const others = () => (names ??= otherTitles(wanted.title, signal));
   const worker = async () => {
     for (let source = queue.shift(); source && !over(); source = queue.shift())
-      try { const match = await matchIn(client, source.id, wanted.title, others, over); if (match && !over()) await check(source, match); } catch { /* try the next one */ }
+      try { const match = await matchIn(client, server, source, wanted.title, others, over); if (match && !over()) await check(source, match); } catch { /* try the next one */ }
   };
   await Promise.all(Array.from({ length: WORKERS }, worker));
 }

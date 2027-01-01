@@ -6,8 +6,8 @@ import { chromium } from 'playwright';
 const origin = 'http://127.0.0.1:3019', shots = process.env.SHOTS;
 const server = spawn('node_modules/.bin/vite', ['preview', '--strictPort', '--host', '127.0.0.1', '--port', '3019'], { stdio: 'ignore' });
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAA8CAIAAACb22+3AAAAOUlEQVR4nO3NQQkAAAgEsAtnBSvYP4IxRBjsv1TPiYjFYrFYLBaLxWKxWCwWi8VisVgsFovF4k/xAvDsVyjdUuc2AAAAAElFTkSuQmCC', 'base64');
-const actions = [], progress = [], opened = [];
-let browser, history = [], broken = new Set(), live = false, slow = false, meta = [];
+const actions = [], progress = [], opened = [], left = [];
+let browser, history = [], broken = new Set(), live = false, slow = false, twin = false, sick = false, meta = [];
 const row = (id, n, more) => ({ id, name: 'Capítulo ' + n, chapterNumber: n, sourceOrder: n, pageCount: 2, lastPageRead: 0, isRead: false, ...more });
 const own = [1, 2, 5].map(n => row(n, n, { isRead: true, lastPageRead: 1 })), copy = [1, 2, 3, 4, 5].map(n => row(100 + n, n));
 const work = { id: 8, title: 'Una obra con un título larguísimo que nunca cabe en la tarjeta', sourceId: '5', thumbnailUrl: '/c', inLibrary: true, status: 'ONGOING', genre: ['Action', 'Comedy'], categories: { nodes: [] } };
@@ -25,17 +25,19 @@ try {
     if (name === 'progress') { progress.push(body); const c = [...own, ...copy].find(x => x.id === body.chapterId); if (c && live) Object.assign(c, { lastPageRead: body.page, isRead: body.done }); return ok({ ok: true }); }
     if (name === 'image') return route.fulfill({ contentType: 'image/png', body: png });
     if (name === 'chapter-pages') { opened.push(body.chapterId); return broken.has(body.chapterId) ? route.fulfill({ status: 502, json: { error: 'HTTP 404' } }) : ok({ fetchChapterPages: { pages: [0, 1].map(p => `/c${body.chapterId}p${p}`), chapter: { id: body.chapterId, pageCount: 2 } } }); }
+    if (name === 'browse' && sick) return route.fulfill({ status: 502, json: { error: 'PKIX path building failed' } });
+    if (name === 'library') { left.push(body); return ok({ ok: true }); }
     if (name === 'browse') return ok({ fetchSourceManga: { hasNextPage: false, mangas: body.sourceId === '6' ? [{ id: 20, title: work.title, sourceId: '6' }] : [] } });
     if (name === 'fetch-manga') return (slow ? delay(1500) : Promise.resolve()).then(() => ok({ fetchMangaAndChapters: { manga: { id: 20, title: work.title }, chapters: body.mangaId === 8 || body.id === 8 ? own : copy } }));
     if (q.includes('query History(')) return ok({ chapters: { nodes: history, pageInfo: { hasNextPage: false } } });
     if (q.includes('OharaUpNext')) return ok({ ...(q.includes('m8:') ? { m8: { nodes: [] }, u8: { totalCount: 4 } } : {}), ...(q.includes('m9:') ? { m9: { nodes: [row(94, 4)] }, u9: { totalCount: 1 } } : {}), ...(q.includes('c8:') ? { c8: { nodes: copy.filter(c => !c.isRead && c.chapterNumber > 4) } } : {}) });
-    if (q.includes('OharaLibraryNumbers')) return ok({ chapters: { totalCount: 3, nodes: own.map(c => ({ mangaId: 8, chapterNumber: c.chapterNumber })) } });
+    if (q.includes('OharaLibraryNumbers')) return ok({ chapters: { totalCount: twin ? 8 : 3, nodes: [...own.map(c => ({ ...c, mangaId: 8 })), ...(twin ? copy.map(c => ({ ...c, mangaId: 30, isRead: c.chapterNumber < 3 })) : [])] } });
     if (q.includes('OharaChapterWork')) return ok({ chapter: { chapterNumber: own.find(c => c.id === id)?.chapterNumber, manga: work } });
     if (q.includes('OharaCopyChapter')) return ok({ chapters: { nodes: copy.filter(c => c.chapterNumber === body.variables.n) } });
     if (q.includes('OharaTrackRecords')) return ok({ trackRecords: { nodes: [{ id: 7, trackerId: 1, lastChapterRead: 2 }] } });
     if (q.includes('query Work(')) { const rows = id === 20 ? copy : own; return ok({ manga: id === 20 ? { id: 20, title: work.title, sourceId: '6' } : { ...work, meta, lastReadChapter: own[2] }, chapters: { totalCount: rows.length, nodes: rows } }); }
     if (q.includes('OharaDiscoverySources')) return ok({ sources: { totalCount: 2, nodes: [{ id: '5', name: 'Uno', lang: 'es' }, { id: '6', name: 'Dos', lang: 'es' }] } });
-    if (q.includes('OharaSuwayomiLibraryPage')) return ok({ mangas: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [work] } });
+    if (q.includes('OharaSuwayomiLibraryPage')) return ok({ mangas: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [{ ...work, source: { id: '5', name: 'Uno', lang: 'es' } }, ...(twin ? [{ ...work, id: 30, sourceId: '6', source: { id: '6', name: 'Dos', lang: 'es' } }] : [])] } });
     if (q.includes('ategories')) return ok({ categories: { nodes: [] } });
     return ok({});
   });
@@ -136,6 +138,19 @@ try {
   await openWork(1);
   await until(async () => !(await savedIds()).includes('2'), 'A finished chapter was not removed');
   expect((await savedIds()).includes('5'), 'An unread chapter was removed');
+  // The list says what is kept here, and a chapter its source replaced still opens from the device.
+  await page.goto(origin + '/?view=explore&sourceId=5&mangaId=8');
+  await page.locator('.chapter-open').filter({ hasText: 'Cap. 5' }).getByText('Guardado').waitFor();
+  await shot('guardados');
+  own[2].id = 55; opened.length = 0;
+  await page.goto(origin + '/?view=explore&sourceId=5&mangaId=8');
+  await page.locator('.chapter-open').filter({ hasText: 'Cap. 5' }).getByText('Guardado').waitFor();
+  await page.locator('.chapter-open').filter({ hasText: 'Cap. 5' }).click();
+  await page.locator('[data-step="0"] img').waitFor();
+  expect(!opened.includes(55), 'The saved copy of a replaced chapter was ignored');
+  expect(await page.locator('.or-reader-progress-range').getAttribute('dir') === 'rtl', 'The page bar runs against the reading direction');
+  await shot('barra');
+  own[2].id = 5;
   // A download whose source fails is saved from another one.
   await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('ohara.loans')) localStorage.removeItem(k); });
   own[1].isRead = false; broken = new Set([2]); opened.length = 0;
@@ -163,7 +178,83 @@ try {
   await page.getByRole('button', { name: 'Ordenar y filtrar' }).click();
   await page.getByRole('button', { name: 'Seleccionar', exact: true }).click();
   await page.getByRole('button', { name: 'Marcar como sin leer' }).last().click();
-  await until(() => actions.some(a => a.action === 'chapters.update' && a.input.patch.isRead === false && a.input.patch.lastPageRead === 0), 'An unread chapter keeps its old page');
+  await until(() => actions.some(a => a.action === 'chapters.update' && a.input.patch.isRead === false && !('lastPageRead' in a.input.patch)), 'Marking unread would make it the last chapter read');
+  own[0].isRead = false;
+  await page.goto(origin + '/?view=explore&sourceId=5&mangaId=8');
+  const again = page.locator('.chapter-open').filter({ hasText: 'Cap. 1' });
+  await again.waitFor();
+  expect(!/100/.test(await again.innerText()), 'An unread chapter still looks finished');
+  await again.click();
+  await page.locator('.oh-bottom b').getByText('1 / 2').waitFor();
+  own[0].isRead = true;
+  await page.goto(origin + '/settings/stats');
+  // Inside a work, Back and the tab it was opened from both return to the page under it.
+  await page.goto(origin + '/settings/stats');
+  await page.goto(origin + '/?view=home');
+  const cover = page.getByRole('button', { name: /título larguísimo/ }).last();
+  for (const leave of [() => page.goBack(), () => page.getByRole('link', { name: 'Inicio' }).last().click(), () => page.getByRole('button', { name: 'Atrás' }).click()]) {
+    await cover.click();
+    await page.locator('.work-hero').waitFor();
+    await leave();
+    await page.locator('.work-hero').waitFor({ state: 'detached' });
+    await cover.waitFor();
+    await page.waitForFunction(() => location.pathname + location.search + location.hash === '/?view=home');
+  }
+  await cover.click();
+  await page.locator('.chapter-open').first().click();
+  await page.locator('.oh-bottom').waitFor();
+  await page.goBack();
+  await page.locator('.work-hero').waitFor();
+  await page.getByRole('link', { name: 'Explorar' }).last().click();
+  await page.locator('.work-hero').waitFor({ state: 'detached' });
+  await page.goBack();
+  await cover.waitFor();
+  expect(!await page.locator('.work-hero').count(), 'Back from another tab reopened the work');
+
+  // Once a day Home tells about chapters another source still has, and the list is ready to confirm.
+  const forget = () => page.evaluate(() => { for (const k of Object.keys(localStorage)) if (/^ohara\.(loans|gap-watch|source-health)/.test(k)) localStorage.removeItem(k); });
+  broken = new Set(); meta = []; actions.length = 0;
+  await page.goto(origin + '/settings/stats'); await forget();
+  await page.goto(origin + '/');
+  await page.getByText('le faltan capítulos').waitFor({ timeout: 15000 });
+  await shot('aviso');
+  expect(!actions.length, 'The notice changed something by itself');
+  await page.getByText('le faltan capítulos').click();
+  await page.getByRole('button', { name: 'Completar 1 obra' }).waitFor();
+  await page.goto(origin + '/');
+  await page.getByRole('button', { name: 'Ahora no' }).click();
+  await page.goto(origin + '/?view=library');
+  await page.getByRole('link', { name: 'Capítulos que faltan' }).waitFor();
+  expect(!await page.getByText('le faltan capítulos').count(), 'A dismissed notice came back');
+
+  // A source that cannot work is skipped and named.
+  await page.goto(origin + '/settings/stats'); await forget(); sick = true;
+  await page.goto(origin + '/settings/gaps');
+  await page.getByRole('button', { name: 'Buscar en otras fuentes' }).click();
+  await page.getByText('1 fuente no responde').click();
+  await page.getByText('Dos. Se vuelven').waitFor();
+  await shot('descanso');
+  sick = false;
+  await page.getByRole('button', { name: 'Probarlas ya' }).click();
+  expect(!await page.getByText('1 fuente no responde').count(), 'The source was not given another chance');
+  await page.getByRole('button', { name: 'Buscar en otras fuentes' }).click();
+  await page.getByText('Dos: 2').waitFor();
+
+  // The same work from two sources becomes one, and only when asked.
+  await page.goto(origin + '/settings/stats'); await forget(); twin = true; actions.length = 0;
+  await page.goto(origin + '/?view=library');
+  await page.getByRole('link', { name: 'Obras repetidas' }).click();
+  await page.getByText('Capítulos: 5 · leídos: 2').waitFor();
+  expect(!actions.length && !left.length, 'Merged before being asked');
+  await page.getByRole('radio').nth(1).check();
+  await page.getByText('se leerán desde Dos').waitFor();
+  await shot('repetidas');
+  await page.getByRole('button', { name: 'Quedarme con Uno' }).click();
+  await page.getByText('unida en Uno').waitFor();
+  expect(actions.some(a => a.action === 'chapters.update' && a.input.patch.isRead && JSON.stringify(a.input.ids) === '[1,2]'), 'What was read in the other copy is lost: ' + JSON.stringify(actions));
+  expect(actions.some(a => a.action === 'manga.loan' && a.input.mangaId === 8 && JSON.parse(a.input.value).mangaId === 30), 'The other copy does not complete the list');
+  expect(left.length === 1 && left[0].mangaId === 30 && left[0].inLibrary === false, 'The wrong copy left the library: ' + JSON.stringify(left));
+  twin = false;
   if (errors.length) throw Error(errors.join('\n'));
   console.log('Library flow passed');
 } finally { await browser?.close(); server.kill(); }

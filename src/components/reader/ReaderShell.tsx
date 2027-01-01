@@ -804,13 +804,14 @@ function Reader({
             {settings.progressBar !== false && <input
               className="or-reader-progress-range"
               type="range"
+              dir={rtl ? "rtl" : "ltr"}
               aria-label={t("Progreso del capítulo", "Chapter progress")}
               min={0}
               max={pageCount - 1}
               value={pageIndex}
               style={{
                 background:
-                  "linear-gradient(to right,var(--red) " +
+                  "linear-gradient(to " + (rtl ? "left" : "right") + ",var(--red) " +
                   (100 * pageIndex) / Math.max(1, pageCount - 1) +
                   "%,#555 0) center / 100% 4px no-repeat",
               }}

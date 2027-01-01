@@ -33,12 +33,13 @@ export function missingRanges(chapters: Row[]): Range[] {
 export const inRanges = (ranges: Range[], n: number) => ranges.some(([from, to]) => Math.floor(n) >= from && Math.floor(n) <= to);
 export const rangeText = (ranges: Range[]) => ranges.slice(0, 4).map(([a, b]) => a === b ? String(a) : `${a}–${b}`).join(", ") + (ranges.length > 4 ? "…" : "");
 export const tagged = (chapter: Row, loan: Pick<Loan, "mangaId" | "source">): Row => ({ ...chapter, borrowed: loan.source, mangaId: loan.mangaId });
-/** The original list plus the chapters only the other source has. */
+/** The original list plus the chapters only the other source has: those it skips and those it has not got yet. */
 export function completed(own: Row[], other: Row[], loan: Pick<Loan, "mangaId" | "source">): Row[] {
   const original = own.filter((c) => !c.borrowed), missing = missingRanges(original), seen = new Set<number>();
+  const last = Math.max(-1, ...original.map((c) => Number(c.chapterNumber)).filter(Number.isFinite));
   return [...original, ...other.filter((c) => {
     const n = Number(c.chapterNumber);
-    if (!inRanges(missing, n) || seen.has(n)) return false;
+    if (!(inRanges(missing, n) || (last >= 0 && n > last)) || seen.has(n)) return false;
     seen.add(n); return true;
   }).map((c) => tagged(c, loan))];
 }

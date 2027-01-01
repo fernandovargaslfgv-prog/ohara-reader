@@ -24,12 +24,16 @@ type Section = 'home' | 'featured' | 'explore' | 'creators' | 'library' | 'updat
 function AppRoutes() {
  const [route,setRoute]=useState(location.pathname+location.search)
  useEffect(()=>{
-  const change=()=>{if(location.hash==='#ohara-reader')return;setRoute(location.pathname+location.search);window.scrollTo(0,0)}
+  const change=()=>{if(location.hash==='#ohara-reader'||location.hash==='#ohara-work')return;setRoute(location.pathname+location.search);window.scrollTo(0,0)}
   function tap(e:MouseEvent){
     const link=e.target instanceof Element?e.target.closest('a'):null
     if(!link||link.origin!==location.origin||link.target||e.defaultPrevented||e.button||e.metaKey||e.shiftKey||e.ctrlKey||e.altKey||!['/','/offline','/settings'].includes(link.pathname))return
     e.preventDefault()
-    if(link.href!==location.href)history.pushState(null,'',link.href)
+    if(location.hash==='#ohara-work'){
+     // An open work is a step of its own: the same page closes it, another one takes its place.
+     if(link.pathname+link.search===location.pathname+location.search){history.back();return}
+     history.replaceState(null,'',link.href)
+    }else if(link.href!==location.href)history.pushState(null,'',link.href)
     change()
   }
   window.addEventListener('popstate',change)
