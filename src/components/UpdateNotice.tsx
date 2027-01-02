@@ -11,7 +11,7 @@ export default function UpdateNotice() {
   }, []);
   if (!update) return null;
   return <aside className="app-notice" role="status">
-    <span>{tr(`Ohara Reader ${update.version} ya está disponible`, `Ohara Reader ${update.version} is available`)}</span>
+    <span>{tr("Hay una actualización de Ohara Reader", "An Ohara Reader update is available")}</span>
     <button type="button" onClick={() => openExternal(update.url)}>{tr("Descargar", "Download")}</button>
     <button type="button" onClick={() => { skipUpdate(update.version); setUpdate(null); }}>{tr("Ahora no", "Not now")}</button>
   </aside>;

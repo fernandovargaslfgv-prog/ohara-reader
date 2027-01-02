@@ -343,3 +343,32 @@ body:has(.oh-reader) {
 .oh-hint .chapter-rescue {
   flex: 1 1 100%;
 }
+
+.oh-reader .oh-broken {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 0 24px;
+  text-align: center;
+}
+.oh-reader .oh-broken p {
+  color: #b9b9c1;
+  font-size: 14px;
+}
+.oh-reader .oh-broken > button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid #3a3a42;
+  border-radius: 10px;
+}
+.oh-reader .oh-broken .chapter-rescue {
+  justify-content: center;
+}
+.oh-reader .oh-broken .chapter-rescue button {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--ruby, #e5092f);
+  color: #fff;
+}

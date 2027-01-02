@@ -1,3 +1,4 @@
+import { offSources } from './retired';
 import { tr } from '@/i18n';
 import { cached as readMedia, remember } from './deviceCache'
 import { invoke, isTauri } from "@/services/native";
@@ -113,7 +114,8 @@ export class SuwayomiClient {
     const query='query OharaLibraryUpdates($first:Int!,$offset:Int!){chapters(filter:{inLibrary:{equalTo:true}},first:$first,offset:$offset,order:[{by:FETCHED_AT,byType:DESC}]){totalCount pageInfo{hasNextPage} nodes{id name chapterNumber uploadDate fetchedAt pageCount manga{id title thumbnailUrl sourceId source{name lang iconUrl} user{inLibrary unreadCount lastReadChapter{id name chapterNumber lastPageRead pageCount isRead}}} user{isRead lastPageRead lastReadAt isDownloaded}}}}';
     return this.graphql(query,{first,offset});
   }
-  async sources():Promise<{hidden:number;sources:{totalCount:number;nodes:Record<string,unknown>[]}}>{
+  /** Without the retired ones, unless one is asked for by id or `true` asks for all. */
+  async sources(also?:string|true):Promise<{hidden:number;ids:string[];sources:{totalCount:number;nodes:Record<string,unknown>[]}}>{
     const nodes:Record<string,unknown>[]=[];
     for(;;){
       const data=await this.graphql<{sources:{totalCount:number;nodes:Record<string,unknown>[]}}>('query OharaDiscoverySources($offset:Int!) { sources(first:100,offset:$offset) { totalCount nodes{id name displayName lang supportsLatest iconUrl isNsfw} } }',{offset:nodes.length});
@@ -123,7 +125,8 @@ export class SuwayomiClient {
     }
     // Adult sources stay out of browsing, search and news unless this device opts in.
     const visible=showAdultSources()?nodes:nodes.filter(source=>!source.isNsfw);
-    return {hidden:nodes.length-visible.length,sources:{nodes:visible,totalCount:visible.length}};
+    const off=also===true?{}:offSources(this.server.url),active=visible.filter(source=>!off[String(source.id)]||String(source.id)===also);
+    return {hidden:nodes.length-visible.length,ids:nodes.map(source=>String(source.id)),sources:{nodes:active,totalCount:active.length}};
   }
   async categories():Promise<{categories:{totalCount:number;nodes:Record<string,unknown>[]}}>{
     return this.graphql('query OharaCategories { categories(first:100) { totalCount nodes{id name order default includeInUpdate includeInDownload isDefaultCategory} } }');

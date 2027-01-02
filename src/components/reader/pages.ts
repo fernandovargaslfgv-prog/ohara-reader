@@ -51,7 +51,17 @@ export function usePages(
         }
       }
       signal.throwIfAborted();
-      blob ??= await latest.current(i, signal);
+      if (!blob) {
+        try {
+          blob = await latest.current(i, signal);
+        } catch (e) {
+          // Image servers stumble for a moment; a missing page stays missing.
+          if (signal.aborted || !navigator.onLine || /\b4\d\d\b/.test(e instanceof Error ? e.message : String(e))) throw e;
+          await new Promise((r) => setTimeout(r, 1200));
+          signal.throwIfAborted();
+          blob = await latest.current(i, signal);
+        }
+      }
       signal.throwIfAborted();
       if (!blob.type.startsWith("image/")) throw Error();
       let image = new Image(),

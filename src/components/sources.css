@@ -499,3 +499,42 @@
   justify-content: flex-start;
   width: 100%;
 }
+
+.oh-sources .retired-sources {
+  margin: 0 0 16px;
+  padding: 14px;
+  border: 1px solid #282a33;
+  border-radius: 14px;
+  background: #14151b;
+}
+.oh-sources .retired-sources > div {
+  display: grid;
+  gap: 4px;
+  padding: 12px 0;
+  border-top: 1px solid #282a33;
+}
+.oh-sources .retired-sources > p {
+  margin: 4px 0 12px;
+}
+.oh-sources .retired-sources span {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.oh-sources .retired-sources button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid #3a3a42;
+  border-radius: 10px;
+}
+.oh-sources .source-works ul {
+  max-height: 30vh;
+  margin: 8px 0 14px;
+  overflow: auto;
+}
+.oh-sources .source-works a {
+  display: block;
+  padding: 11px 0;
+  color: #f2f2f4;
+  text-decoration: underline;
+}

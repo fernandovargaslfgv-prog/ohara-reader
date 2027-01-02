@@ -7,7 +7,7 @@ const origin = 'http://127.0.0.1:3019', shots = process.env.SHOTS;
 const server = spawn('node_modules/.bin/vite', ['preview', '--strictPort', '--host', '127.0.0.1', '--port', '3019'], { stdio: 'ignore' });
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAA8CAIAAACb22+3AAAAOUlEQVR4nO3NQQkAAAgEsAtnBSvYP4IxRBjsv1TPiYjFYrFYLBaLxWKxWCwWi8VisVgsFovF4k/xAvDsVyjdUuc2AAAAAElFTkSuQmCC', 'base64');
 const actions = [], progress = [], opened = [], left = [];
-let browser, history = [], broken = new Set(), live = false, slow = false, twin = false, sick = false, meta = [];
+let browser, history = [], broken = new Set(), live = false, slow = false, twin = false, sick = false, dark = false, news = false, half = false, asked = 0, dead = '', cut = false, gone = false, meta = [];
 const row = (id, n, more) => ({ id, name: 'Capítulo ' + n, chapterNumber: n, sourceOrder: n, pageCount: 2, lastPageRead: 0, isRead: false, ...more });
 const own = [1, 2, 5].map(n => row(n, n, { isRead: true, lastPageRead: 1 })), copy = [1, 2, 3, 4, 5].map(n => row(100 + n, n));
 const work = { id: 8, title: 'Una obra con un título larguísimo que nunca cabe en la tarjeta', sourceId: '5', thumbnailUrl: '/c', inLibrary: true, status: 'ONGOING', genre: ['Action', 'Comedy'], categories: { nodes: [] } };
@@ -23,8 +23,15 @@ try {
     if (name === 'auth') return ok({ connected: true, serverUrl: 'https://suwayomi.fixture.invalid', version: 'f' });
     if (name === 'action') { actions.push(body); if (body.action === 'manga.loan') meta = [{ key: 'ohara.loan', value: body.input.value }]; return ok({ ok: true }); }
     if (name === 'progress') { progress.push(body); const c = [...own, ...copy].find(x => x.id === body.chapterId); if (c && live) Object.assign(c, { lastPageRead: body.page, isRead: body.done }); return ok({ ok: true }); }
+    if (name === 'image' && dark && /%2Fc[1-9]p|\/c[1-9]p/.test(route.request().url() + JSON.stringify(body))) return route.fulfill({ status: 502, json: { error: 'Suwayomi respondió (522)' } });
     if (name === 'image') return route.fulfill({ contentType: 'image/png', body: png });
     if (name === 'chapter-pages') { opened.push(body.chapterId); return broken.has(body.chapterId) ? route.fulfill({ status: 502, json: { error: 'HTTP 404' } }) : ok({ fetchChapterPages: { pages: [0, 1].map(p => `/c${body.chapterId}p${p}`), chapter: { id: body.chapterId, pageCount: 2 } } }); }
+    if (name === 'browse' && (cut || body.sourceId === dead)) { asked++; return ok({ fetchSourceManga: { hasNextPage: false, mangas: [] } }); }
+    if (name === 'browse' && dead) return ok({ fetchSourceManga: { hasNextPage: false, mangas: [{ id: 20, title: work.title, sourceId: body.sourceId }] } });
+    if (name === 'user') return ok({ user: { id: 1, username: 'f', roles: ['ADMIN'], permissions: [] } });
+    if (name === 'extensions') { gone ||= body.action === 'uninstall'; return ok({ ok: true }); }
+    if (q.includes('OharaSources') || q.includes('VerifyExtension')) { const nodes = q.includes('extensionStores') ? [] : ['5', '6'].filter(x => !(gone && x === '5')).map(x => ({ pkgName: 'p' + x, name: x === '5' ? 'Uno' : 'Dos', lang: 'es', versionName: '1', isInstalled: true, hasUpdate: false, iconUrl: '/i', source: { nodes: [{ id: x, name: x === '5' ? 'Uno' : 'Dos', lang: 'es', isConfigurable: false }] } })); const all = { totalCount: nodes.length, nodes: body.variables?.pkg ? nodes.filter(n => n.pkgName === body.variables.pkg) : nodes }; return ok({ items: all, extensions: all }); }
+    if (name === 'browse' && half && body.sourceId === '5') { asked++; return route.fulfill({ status: 502, json: { error: 'PKIX path building failed' } }); }
     if (name === 'browse' && sick) return route.fulfill({ status: 502, json: { error: 'PKIX path building failed' } });
     if (name === 'library') { left.push(body); return ok({ ok: true }); }
     if (name === 'browse') return ok({ fetchSourceManga: { hasNextPage: false, mangas: body.sourceId === '6' ? [{ id: 20, title: work.title, sourceId: '6' }] : [] } });
@@ -36,7 +43,7 @@ try {
     if (q.includes('OharaCopyChapter')) return ok({ chapters: { nodes: copy.filter(c => c.chapterNumber === body.variables.n) } });
     if (q.includes('OharaTrackRecords')) return ok({ trackRecords: { nodes: [{ id: 7, trackerId: 1, lastChapterRead: 2 }] } });
     if (q.includes('query Work(')) { const rows = id === 20 ? copy : own; return ok({ manga: id === 20 ? { id: 20, title: work.title, sourceId: '6' } : { ...work, meta, lastReadChapter: own[2] }, chapters: { totalCount: rows.length, nodes: rows } }); }
-    if (q.includes('OharaDiscoverySources')) return ok({ sources: { totalCount: 2, nodes: [{ id: '5', name: 'Uno', lang: 'es' }, { id: '6', name: 'Dos', lang: 'es' }] } });
+    if (q.includes('OharaDiscoverySources')) return ok({ sources: { totalCount: 2, nodes: [{ id: '5', name: 'Uno', lang: 'es', supportsLatest: news }, { id: '6', name: 'Dos', lang: 'es', supportsLatest: news }] } });
     if (q.includes('OharaSuwayomiLibraryPage')) return ok({ mangas: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [{ ...work, source: { id: '5', name: 'Uno', lang: 'es' } }, ...(twin ? [{ ...work, id: 30, sourceId: '6', source: { id: '6', name: 'Dos', lang: 'es' } }] : [])] } });
     if (q.includes('ategories')) return ok({ categories: { nodes: [] } });
     return ok({});
@@ -239,6 +246,98 @@ try {
   expect(!await page.getByText('1 fuente no responde').count(), 'The source was not given another chance');
   await page.getByRole('button', { name: 'Buscar en otras fuentes' }).click();
   await page.getByText('Dos: 2').waitFor();
+
+  // The pages are listed but their images do not load: the chapter is looked for elsewhere, once.
+  await page.goto(origin + '/settings/stats'); await forget(); dark = true; meta = [];
+  Object.assign(own[0], { isRead: false, lastPageRead: 0 });
+  await page.evaluate(async () => { for (const d of await indexedDB.databases()) await new Promise(ok => { const r = indexedDB.deleteDatabase(d.name); r.onsuccess = r.onerror = r.onblocked = ok; }); });
+  await openWork(1);
+  await page.getByText('Está en Dos').waitFor({ timeout: 15000 });
+  await shot('imagenes');
+  await page.getByRole('button', { name: 'Leer aquí' }).click();
+  await page.locator('[data-step="0"] img').waitFor();
+  await openWork(2);
+  await page.locator('[data-step="0"] img').waitFor({ timeout: 15000 });
+  dark = false;
+
+  // News: one broken source is named without an alarm, and not asked again.
+  await page.goto(origin + '/settings/stats'); await forget(); news = half = true;
+  await page.goto(origin + '/?view=updates');
+  await page.getByText('1 fuente no da novedades ahora').click();
+  await page.getByText('Uno. Se vuelven').waitFor();
+  expect(!await page.getByRole('alert').count(), 'One broken source raises an alarm');
+  await shot('novedades');
+  const before = asked;
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('ohara.today')) localStorage.removeItem(k); });
+  await page.goto(origin + '/?view=updates');
+  await page.getByText('1 fuente no da novedades ahora').waitFor(); await delay(1000);
+  expect(asked === before, 'A source that cannot work was asked again');
+  half = false;
+  await page.getByText('1 fuente no da novedades ahora').click();
+  await until(() => page.getByRole('button', { name: 'Probarlas ya' }).isEnabled(), 'The check never ends');
+  await page.getByRole('button', { name: 'Probarlas ya' }).click();
+  await page.getByText('1 fuente no da novedades ahora').waitFor({ state: 'detached' });
+  news = false;
+
+  // Three days failing: the source is turned off, said once, left out everywhere and can be tested or uninstalled.
+  const retire = (days, more = {}) => page.evaluate(([days, more]) => {
+    const s = 'https://suwayomi.fixture.invalid', now = Date.now();
+    localStorage.setItem('ohara.source-health.1:' + s, JSON.stringify({ 5: { at: now, message: 'x', times: 2, name: 'Uno' } }));
+    localStorage.setItem('ohara.retired-sources.1:' + s, JSON.stringify({ days: { 5: { name: 'Uno', since: now - 2 * 86400000, dates: days } }, ...more }));
+  }, [days, more]);
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem('ohara.retired-sources.1:https://suwayomi.fixture.invalid')));
+  await page.goto(origin + '/settings/stats'); await forget();
+  // Without connection on the server no source is to blame.
+  dead = '5'; cut = true; asked = 0;
+  await retire(['a', 'b']);
+  await page.goto(origin + '/');
+  await until(() => asked >= 3, 'The suspect was not checked'); await delay(500);
+  expect(!Object.keys((await state()).off || {}).length, 'A source was turned off while the server had no connection');
+  cut = false;
+  // An empty site gives no error, and the weekly check notices it all the same.
+  await page.goto(origin + '/settings/stats');
+  await page.evaluate(() => { for (const k of ['source-health.1:', 'retired-sources.1:']) localStorage.removeItem('ohara.' + k + 'https://suwayomi.fixture.invalid'); });
+  await page.goto(origin + '/');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('ohara.retired-sources.1:https://suwayomi.fixture.invalid') || '{}').days?.['5']?.dates.length === 1, null, { timeout: 20000 });
+  expect(!(await state()).days['6'], 'A working source got a strike');
+  await page.goto(origin + '/settings/stats'); await retire(['a', 'b']);
+  await page.goto(origin + '/');
+  await page.getByText('Uno se ha desactivado').waitFor({ timeout: 20000 });
+  await shot('desactivada');
+  await page.getByText('Uno se ha desactivado').click();
+  await page.getByText('Desactivadas (1)').waitFor();
+  await page.getByText('responde, pero sin ninguna obra').waitFor();
+  await shot('desactivadas');
+  await page.getByRole('button', { name: 'Probar ahora' }).click();
+  await page.getByText('Sigue sin funcionar').waitFor();
+  await page.goto(origin + '/');
+  await page.getByRole('link', { name: 'Explorar' }).last().waitFor();
+  expect(!await page.getByText('se ha desactivado').count(), 'The notice is repeated');
+  await page.goto(origin + '/?view=explore');
+  await page.locator('.source-quick').getByText('Dos').waitFor();
+  expect(!await page.locator('.source-quick').getByText('Uno').count(), 'A source that is off is still offered');
+  // Its library titles still open.
+  await page.goto(origin + '/?view=explore&sourceId=5&mangaId=8');
+  await page.locator('.chapter-open').first().waitFor();
+  await page.goto(origin + '/?view=explore&tab=sources');
+  await page.locator('.retired-sources').getByRole('button', { name: 'Desinstalar' }).click();
+  await page.getByText('Tienes 1 obra de esta fuente').waitFor();
+  await shot('desinstalar');
+  await page.getByRole('button', { name: 'Cerrar' }).last().click();
+  expect(!gone, 'Uninstalled before confirming');
+  dead = 'x';
+  await page.getByRole('button', { name: 'Probar ahora' }).click();
+  await page.getByText('Uno funciona y vuelve a estar activa').waitFor();
+  // After a month the offer, and only the confirmation removes it.
+  await page.evaluate(() => localStorage.setItem('ohara.retired-sources.1:https://suwayomi.fixture.invalid', JSON.stringify({ off: { 5: { name: 'Uno', reason: 'PKIX', told: true, since: Date.now() - 40 * 86400000, checked: Date.now() } } })));
+  await page.goto(origin + '/');
+  await page.getByText('Uno lleva un mes sin funcionar').click();
+  await page.locator('.retired-sources').getByRole('button', { name: 'Desinstalar' }).click();
+  await page.getByRole('button', { name: 'Confirmar' }).click();
+  await page.locator('.retired-sources').waitFor({ state: 'detached' });
+  expect(gone && !Object.keys((await state()).off).length, 'The uninstalled source left something behind');
+  dead = ''; gone = false;
+  await page.evaluate(() => localStorage.removeItem('ohara.retired-sources.1:https://suwayomi.fixture.invalid'));
 
   // The same work from two sources becomes one, and only when asked.
   await page.goto(origin + '/settings/stats'); await forget(); twin = true; actions.length = 0;

@@ -5,7 +5,7 @@ import { otherTitles, sameTitle, searchable } from "@/services/catalog/titles";
 
 type Row = Record<string, unknown>;
 export type Source = { id: string; name: string; displayName?: string; lang: string };
-type Wanted = { title: string; sourceId: string };
+type Wanted = { title: string; sourceId: string; /** Name of another source that just failed. */ skip?: string };
 export type Rescued = { sourceId: string; source: string; mangaId: number; pages: string[] };
 export type Filling = { sourceId: string; source: string; mangaId: number; has: number };
 const WORKERS = 4;
@@ -51,10 +51,10 @@ export async function findWork(client: SuwayomiClient, server: string, sources: 
 }
 /** Visits the other installed sources of the same language. The library is never touched. */
 async function visit(client: SuwayomiClient, server: string, wanted: Wanted, signal: AbortSignal, over: () => boolean, check: (source: Source, match: Row) => Promise<void>) {
-  const all = (await client.sources()).sources.nodes as unknown as Source[];
+  const all = (await client.sources(wanted.sourceId)).sources.nodes as unknown as Source[];
   const lang = language(all.find((s) => String(s.id) === wanted.sourceId)?.lang || "");
   if (!lang) return;
-  const queue = worthAsking(all.filter((s) => String(s.id) !== wanted.sourceId && language(s.lang) === lang && String(s.id) !== "0"), server);
+  const queue = worthAsking(all.filter((s) => String(s.id) !== wanted.sourceId && (s.displayName || s.name) !== wanted.skip && language(s.lang) === lang && String(s.id) !== "0"), server);
   let names: Promise<string[]> | undefined;
   const others = () => (names ??= otherTitles(wanted.title, signal));
   const worker = async () => {

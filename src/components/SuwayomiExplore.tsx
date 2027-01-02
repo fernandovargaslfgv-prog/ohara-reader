@@ -36,6 +36,7 @@ import { useUpNext } from '@/components/explore/useUpNext';
 import { subscribe, suwayomiPrepare } from '@/services/offline/queue';
 import { groupRepeated } from '@/services/suwayomi/duplicates';
 import GapNotice from '@/components/explore/GapNotice';
+import SourceNotice from '@/components/explore/SourceNotice';
 import { matchSaved } from '@/services/offline/saved';
 import { keepAhead } from '@/services/offline/ahead';
 import { faults, healthyFirst, isSourceFault, reportSource } from '@/services/suwayomi/sourceHealth';
@@ -270,7 +271,7 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
      return
    }
    if(mode==='updates'||(mode==='explore'&&exploreTab==='sources')){if(active)setReady(true);return}
-   const data=await client.sources() as unknown as {hidden:number;sources:{nodes:Source[]}};
+   const data=await client.sources(new URLSearchParams(location.search).get('sourceId')||undefined) as unknown as {hidden:number;sources:{nodes:Source[]}};
    if(!active)return;
    const next=Array.isArray(data.sources?.nodes)?data.sources.nodes:[];
    setSources(next);setHiddenSources(data.hidden||0);
@@ -291,7 +292,7 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
   browseId.current++;pendingBrowse.current?.abort()
   setBusy(false);setError('');setExploreTab('sources')
  }
- const browse=useCallback(async(nextKind:BrowseKind,nextPage=1,nextQuery=query)=>{if(!sourceId){setError(es?'No hay fuentes instaladas. Instala y habilita una fuente en Suwayomi.':'No sources are available. Install and enable a source in Suwayomi.');return;}const ticket=++browseId.current;pendingBrowse.current?.abort();const controller=new AbortController();pendingBrowse.current=controller;setBusy(true);setError('');setKind(nextKind);setPage(nextPage);try{const result=await client.browse(sourceId,nextKind,nextPage,nextQuery,Object.values(filterChanges),controller.signal);if(ticket!==browseId.current)return;reportSource(server.url,sourceId);setBroken(faults(server.url));setGenre('');setItems(asRows(result.fetchSourceManga?.mangas));setHasNext(Boolean(result.fetchSourceManga?.hasNextPage))}catch(e){if(ticket!==browseId.current)return;const problem=e instanceof Error?e.message:(es?'La fuente no respondió':'The source did not respond');reportSource(server.url,sourceId,problem);setBroken(faults(server.url));setError(problem)}finally{if(ticket===browseId.current)setBusy(false)}},[client,server.url,sourceId,query,filterChanges,es]);
+ const browse=useCallback(async(nextKind:BrowseKind,nextPage=1,nextQuery=query)=>{if(!sourceId){setError(es?'No hay fuentes instaladas. Instala y habilita una fuente en Suwayomi.':'No sources are available. Install and enable a source in Suwayomi.');return;}const ticket=++browseId.current;pendingBrowse.current?.abort();const controller=new AbortController();pendingBrowse.current=controller;setBusy(true);setError('');setKind(nextKind);setPage(nextPage);try{const result=await client.browse(sourceId,nextKind,nextPage,nextQuery,Object.values(filterChanges),controller.signal);if(ticket!==browseId.current)return;const bare=nextKind==='POPULAR'&&nextPage===1&&!Object.keys(filterChanges).length&&!result.fetchSourceManga?.mangas?.length;reportSource(server.url,sourceId,bare?'empty':undefined);setBroken(faults(server.url));setGenre('');setItems(asRows(result.fetchSourceManga?.mangas));setHasNext(Boolean(result.fetchSourceManga?.hasNextPage))}catch(e){if(ticket!==browseId.current)return;const problem=e instanceof Error?e.message:(es?'La fuente no respondió':'The source did not respond');reportSource(server.url,sourceId,problem);setBroken(faults(server.url));setError(problem)}finally{if(ticket===browseId.current)setBusy(false)}},[client,server.url,sourceId,query,filterChanges,es]);
  async function loadMoreLibrary(){if(busy||!libraryHasNext)return;setBusy(true);setError('');try{if(mode==='history'){await historyPage(historyOffset);return}const options={categoryId:activeCategory==='all'?undefined:Number(activeCategory),title:appliedLibraryQuery,sort:sortMode};const data=await client.libraryPage(items.length,100,options);const next=asRows(data.mangas?.nodes);setItems(current=>{const merged=[...current,...next];if(activeCategory==='all'&&!appliedLibraryQuery)writeLibraryCache(server.url,merged);return merged});setLibraryHasNext(Boolean(data.mangas?.pageInfo?.hasNextPage))}catch(e){setError(e instanceof Error?e.message:'Could not load more library items')}finally{setBusy(false)}}
  const refreshLibraryAfterUpdate=useCallback(async()=>{const options={categoryId:activeCategory==='all'?undefined:Number(activeCategory),title:appliedLibraryQuery,sort:sortMode};const data=await client.libraryPage(0,100,options);const next=asRows(data.mangas?.nodes);setItems(next);setLibraryTotal(data.mangas?.totalCount||0);setLibraryHasNext(Boolean(data.mangas?.pageInfo?.hasNextPage));if(activeCategory==='all'&&!appliedLibraryQuery)writeLibraryCache(server.url,next)},[client,server.url,activeCategory,appliedLibraryQuery,sortMode]);
 
@@ -379,13 +380,13 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  const rescueRun=useRef<AbortController|null>(null)
  useEffect(()=>()=>rescueRun.current?.abort(),[])
  function stopRescue(){rescueRun.current?.abort();rescueRun.current=null;setRescue(null)}
- function startRescue(item:Row,edge:ChapterEdge|undefined,work:Row|null){
+ function startRescue(item:Row,edge:ChapterEdge|undefined,work:Row|null,skip?:string){
   stopRescue()
   if(!work?.title||item.chapterNumber==null||!(Number(item.chapterNumber)>=0))return
   const run=new AbortController();rescueRun.current=run
   rescueWork.current=work
   setRescue({item,edge,status:'searching'})
-  void findElsewhere(client,server.url,{title:String(work.title),number:Number(item.chapterNumber),sourceId:String(work.sourceId||sourceId)},run.signal).catch(()=>null).then(hit=>{
+  void findElsewhere(client,server.url,{title:String(work.title),number:Number(item.chapterNumber),sourceId:String(work.sourceId||sourceId),skip},run.signal).catch(()=>null).then(hit=>{
    if(!run.signal.aborted)setRescue({item,edge,status:hit?'found':'none',hit:hit||undefined})
   })
  }
@@ -395,14 +396,31 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
   const old=rescueWork.current&&loanOf(server.url,rescueWork.current.id)
   // A copy that completes the list stays; any other is replaced by the one that just worked.
   if(rescueWork.current&&!old?.fill)saveLoan(server.url,rescueWork.current,{mangaId:rescue.hit.mangaId,sourceId:rescue.hit.sourceId,source:rescue.hit.source,failures:[...(old?.failures||[]),Date.now()].slice(-4)})
-  flush();const {item,edge,hit}=rescue
-  stopRescue();setError('');setVia(hit.source);showPages(item,hit.pages,edge)
+  flush();const {item,edge,hit}=rescue,at=chapter?.id===item.id?pageIndex:undefined
+  stopRescue();setError('');setVia(hit.source);showPages(item,hit.pages,edge,at)
  }
- function showPages(item:Row,paths:string[],edge?:ChapterEdge){
+ // The source listed the pages but does not serve them: same answer as for a chapter that does not open.
+ const switching=useRef('')
+ async function pagesBroken(){
+  if(!chapter||!manga||!navigator.onLine||pages[pageIndex]?.startsWith(SAVED)||rescue?.item.id===chapter.id)return
+  const item=chapter,work=manga,at=pageIndex,from=via,turn=String(item.id)+':'+from
+  if(switching.current===turn)return
+  switching.current=turn
+  try{
+   if(!from)noteFailure(server.url,work)
+   const hit=from?null:await fromLoan(item,work)
+   if(openNow.current!==turn)return
+   if(hit){flush();setVia(hit.source);showPages(item,hit.pages,undefined,at);return}
+   startRescue(item,undefined,work,from||undefined)
+  }finally{switching.current=''}
+ }
+ const openNow=useRef('')
+ openNow.current=chapter?String(chapter.id)+':'+via:''
+ function showPages(item:Row,paths:string[],edge?:ChapterEdge,at?:number){
   visible.current=null
   // Reading on from the previous chapter: a finished one starts over instead of showing its last page.
   const saved=Number(readPending(Number(item.id))?.page??startPage(item))
-  const resume=edge==='end'?paths.length-1:item.isRead&&(edge==='start'||saved>=paths.length-1)?0:saved
+  const resume=at!==undefined?at:edge==='end'?paths.length-1:item.isRead&&(edge==='start'||saved>=paths.length-1)?0:saved
   setPages(paths);setChapter(item);setPageIndex(Math.min(paths.length-1,Math.max(0,Number(resume))))
  }
  /** The copy that already worked for this work, without asking again. */
@@ -520,7 +538,7 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  const selectedSource=sources.find(s=>s.id===sourceId);
  const hiddenNote=hiddenSources>0&&<div className="source-hidden"><p>{es?`${hiddenSources} ${hiddenSources===1?'fuente instalada está oculta':'fuentes instaladas están ocultas'} porque su repositorio indica contenido para adultos.`:`${hiddenSources} installed ${hiddenSources===1?'source is':'sources are'} hidden because the repository marks adult content.`}</p><Button variant="secondary" size="md" onClick={()=>{localStorage.setItem('ohara.preference.adult','1');refreshSources(v=>v+1)}}>{tr('Mostrarlas','Show them')}</Button></div>;
  const rescueNote=rescue&&<ChapterRescue state={rescue.status==='found'?{chapter:chapterText(rescue.item),status:'found',source:rescue.hit!.source}:{chapter:chapterText(rescue.item),status:rescue.status}} onRead={readRescued}/>;
- if(chapter)return <ReaderShell rescue={rescueNote} via={via} onVisible={record} prefetch={prefetch} chapterNumber={chapter.chapterNumber==null?undefined:String(chapter.chapterNumber)} favorite={Boolean(chapter.isBookmarked??chapters.find(c=>c.id===chapter.id)?.isBookmarked)} onFavorite={()=>{const patch={isBookmarked:!(chapter.isBookmarked??chapters.find(c=>c.id===chapter.id)?.isBookmarked)};setChapter({...chapter,...patch});void updateChapterState(chapter,patch).then(ok=>{if(!ok)setChapter(c=>c?.id===chapter.id?chapter:c)})}} workKey={`suwayomi:${server.url}:${String(manga?.id||chapter.id)}`} title={String(chapter.name||`Chapter ${chapter.chapterNumber||''}`)} pageIndex={pageIndex} pageCount={pages.length} chapterOptions={readerOptions} chapterId={String(chapter.id)} onChapterSelect={(id,edge)=>{const target=chapters.find(item=>String(item.id)===id);if(target){flush();return openChapter(target,directResume.current,edge)}}} loadPage={(index,signal)=>loadPage(pages[index],signal)} offlineIdentity={offlineOwner?{ownerId:offlineOwner,provider:"suwayomi",serverId:server.url,sourceId:String(manga?.sourceId||sourceId),workId:String(manga?.id||""),chapterId:String(chapter.id)}:undefined} onPageChange={setPageIndex} onClose={closeReader}/>
+ if(chapter)return <ReaderShell rescue={rescueNote} onBroken={()=>void pagesBroken()} via={via} onVisible={record} prefetch={prefetch} chapterNumber={chapter.chapterNumber==null?undefined:String(chapter.chapterNumber)} favorite={Boolean(chapter.isBookmarked??chapters.find(c=>c.id===chapter.id)?.isBookmarked)} onFavorite={()=>{const patch={isBookmarked:!(chapter.isBookmarked??chapters.find(c=>c.id===chapter.id)?.isBookmarked)};setChapter({...chapter,...patch});void updateChapterState(chapter,patch).then(ok=>{if(!ok)setChapter(c=>c?.id===chapter.id?chapter:c)})}} workKey={`suwayomi:${server.url}:${String(manga?.id||chapter.id)}`} title={String(chapter.name||`Chapter ${chapter.chapterNumber||''}`)} pageIndex={pageIndex} pageCount={pages.length} chapterOptions={readerOptions} chapterId={String(chapter.id)} onChapterSelect={(id,edge)=>{const target=chapters.find(item=>String(item.id)===id);if(target){flush();return openChapter(target,directResume.current,edge)}}} loadPage={(index,signal)=>loadPage(pages[index],signal)} offlineIdentity={offlineOwner?{ownerId:offlineOwner,provider:"suwayomi",serverId:server.url,sourceId:String(manga?.sourceId||sourceId),workId:String(manga?.id||""),chapterId:String(chapter.id)}:undefined} onPageChange={setPageIndex} onClose={closeReader}/>
  return <div className="min-h-screen bg-black text-white"><DesktopRail section={navSection|| (mode==='updates'?'updates':mode==='featured'||mode==='explore'?'explore':'home')}/><MobileNavigation section={navSection|| (mode==='updates'?'updates':mode==='featured'||mode==='explore'?'explore':'home')}/>
  <main className={"or-content or-suwayomi-page or-suwayomi-page--"+mode+" w-full px-4 pb-10 py-7 sm:px-7 sm:py-9 lg:px-10"+(!manga?" or-suwayomi-page--catalog":"")}>{chapter===null&&manga&&<><section className="work-hero">
  <SuwayomiImage client={client} path={imagePath(manga.thumbnailUrl,server.url)} alt="" className="work-banner"/>
@@ -570,7 +588,7 @@ export default function SuwayomiExplore({server,mode='explore',navSection}:{serv
  <button aria-pressed={mode==='explore'&&exploreTab==='sources'} onClick={()=>{if(mode==='explore')showSources();else location.assign('/?view=explore&tab=sources')}}><Layers/>{tr('Fuentes','Sources')}</button></nav></>}
 
 
- {(mode==='home'||mode==='library')&&ready&&<GapNotice client={client} server={server.url}/>}
+ {(mode==='home'||mode==='library')&&ready&&<><GapNotice client={client} server={server.url}/><SourceNotice client={client} server={server.url}/></>}
  {(mode==='home'||mode==='library')&&recent.length>0&&<ContinueRail client={client} url={server.url} works={recent} next={following} onRead={(item,last)=>void continueReading(item,last)} onOpen={item=>void openManga(item)}/>}
 
  {(mode==='home'||mode==='library')&&ready&&<section className="or-library-section" aria-label={es?'Mi biblioteca':'My library'}>

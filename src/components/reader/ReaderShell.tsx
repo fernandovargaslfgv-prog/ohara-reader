@@ -90,6 +90,8 @@ type Props = {
   ) => void | Promise<string | void>;
   /** What is being done about a chapter that failed to open. */
   rescue?: ReactNode;
+  /** The page on screen could not be loaded. */
+  onBroken?: () => void;
   /** Other source lending the pages of this chapter. */
   via?: string;
 };
@@ -112,7 +114,7 @@ export default function ReaderShell(props: Props) {
       history.pushState({ oharaReaderOverlay: true }, "", "#ohara-reader");
     }
   }, []);
-  return <Reader key={props.offlineId || props.chapterId} {...props} />;
+  return <Reader key={(props.offlineId || props.chapterId) + ":" + (props.via || "")} {...props} />;
 }
 function Reader({
   chapterNumber,
@@ -134,6 +136,7 @@ function Reader({
   chapterId,
   onChapterSelect,
   rescue,
+  onBroken,
   via,
 }: Props) {
   const { locale } = useI18n();
@@ -316,6 +319,12 @@ function Reader({
     // A long strip relies on its blank space.
     !!settings.crop && !web,
   );
+  const stuck = assets.get(pageIndex) === null;
+  const currentOnBroken = useRef(onBroken);
+  currentOnBroken.current = onBroken;
+  useEffect(() => {
+    if (stuck) currentOnBroken.current?.();
+  }, [stuck]);
   const next = (n: number, d: number) =>
     pair
       ? n === 0 && d > 0
@@ -606,7 +615,11 @@ function Reader({
     ) : (
       <div data-wait key={i}>
         {a === null ? (
-          <button onClick={() => retry(i)}>{t("Reintentar", "Retry")}</button>
+          <div className="oh-broken">
+            <p>{t("La fuente no envía esta página.", "The source is not sending this page.")}</p>
+            <button onClick={() => retry(i)}>{t("Reintentar", "Retry")}</button>
+            {i === pageIndex && rescue}
+          </div>
         ) : (
           <LoaderCircle className="animate-spin" />
         )}

@@ -28,6 +28,9 @@ import {
   X,
 } from "lucide-react";
 import SuwayomiImage from "./SuwayomiImage";
+import RetiredSources from "./RetiredSources";
+import SourceWorks from "./SourceWorks";
+import { forget } from "@/services/suwayomi/retired";
 import { useI18n } from "@/i18n";
 import {
   loadSuwayomiServers,
@@ -407,6 +410,10 @@ function Manager({
                     : x,
                 ) ?? null,
             );
+            if (op === "uninstall") {
+              const gone = new Set(e.source?.nodes.map((s) => String(s.id)));
+              forget(server.url, (x) => gone.has(x));
+            }
             mark({ state: "done" });
             ok++;
             onChanged?.();
@@ -428,7 +435,7 @@ function Manager({
         if (!locks.current.size) void sync();
       });
     },
-    [client, onChanged, locale],
+    [client, onChanged, locale, server.url],
   );
   async function repository(
     action: "refresh" | "addStore" | "removeStore",
@@ -542,6 +549,15 @@ function Manager({
           </button>
         ))}
       </div>
+      {tab === "extensions" && (
+        <RetiredSources
+          client={client}
+          server={server.url}
+          installed={installed}
+          onUninstall={can("UNINSTALL_EXTENSIONS") ? ask : undefined}
+          onChanged={onChanged}
+        />
+      )}
       {tab === "extensions" && (
         <>
           <div className="os-tools">
@@ -932,6 +948,9 @@ function Manager({
                       "Installed extensions will no longer receive updates from this repository.",
                     )}
               </p>
+              {"pkgName" in confirm && (
+                <SourceWorks client={client} extension={confirm} />
+              )}
               <button
                 className="os-red"
                 onClick={() => {

@@ -9,6 +9,9 @@ export const isSourceFault = (message: string) =>
 /** A wrong certificate does not mend itself between two searches. */
 const hopeless = (message: string) => /certificat|PKIX|not verified|UnknownHost|unable to resolve host/i.test(message);
 
+/** Nothing of the source can work, whatever is asked. */
+export const unreachable = (message: string) => hopeless(message) || /name or service not known|no address associated/i.test(message);
+
 export function faults(server: string): Record<string, Fault> {
   try {
     const all = JSON.parse(localStorage.getItem(key(server)) || "{}") as Record<string, Fault>;

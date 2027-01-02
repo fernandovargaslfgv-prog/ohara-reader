@@ -111,7 +111,7 @@ export function About() {
     setFound(t("Buscando…", "Checking…"));
     try {
       const update = await checkUpdate(true);
-      setFound(update ? t(`Disponible la ${update.version}`, `${update.version} is available`) : t("Tienes la última versión", "You have the latest version"));
+      setFound(update ? t("Hay una actualización", "An update is available") : t("Estás al día", "You are up to date"));
       if (update) openExternal(update.url);
     } catch { setFound(t("No se pudo comprobar", "Could not check")); }
   }
@@ -124,7 +124,7 @@ export function About() {
     </Card>
     {canOpenLinks() && <Card>
       <Switch title={t("Avisar de versiones nuevas", "Tell me about new versions")} checked={check} onChange={(v) => { setUpdatesEnabled(v); setCheck(v); }} />
-      <Row title={t("Buscar versión nueva", "Check for updates")} detail={found || undefined} onClick={() => void look()} />
+      <Row title={t("Buscar actualizaciones", "Check for updates")} detail={found || undefined} onClick={() => void look()} />
     </Card>}
     <Label>{t("Dependencias de código abierto", "Open source dependencies")}</Label>
     <Card>{Object.entries(pkg.dependencies).map(([name, v]) => <Row key={name} title={name} value={v} />)}</Card>

@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { tr } from "@/i18n";
+import { offSources } from "@/services/suwayomi/retired";
 import { resting, wakeSources } from "@/services/suwayomi/sourceHealth";
 
 /** Says which sources are being skipped, so a missing result is never a mystery. */
 export default function RestingSources({ server, onWake }: { server: string; onWake?: () => void }) {
   const [, redraw] = useState(0);
-  const out = Object.entries(resting(server));
+  const off = offSources(server), out = Object.entries(resting(server)).filter(([id]) => !off[id]);
   if (!out.length) return null;
   const names = out.map(([id, fault]) => fault.name || id), shown = names.slice(0, 4).join(", ") + (names.length > 4 ? "…" : "");
   return <details className="resting-sources">

@@ -44,7 +44,7 @@ try {
   const settled = async action => { for (let i = 0; i < 40 && !actions.some(a => a.action === action); i++) await delay(50); return actions.find(a => a.action === action)?.input; };
 
   await page.goto(origin + '/');
-  await page.getByText('Ohara Reader 99.0.0 ya está disponible').waitFor();
+  await page.getByText('Hay una actualización de Ohara Reader').waitFor();
   await shot('aviso');
   await page.getByRole('button', { name: 'Ahora no' }).click();
   await page.reload(); await delay(500);

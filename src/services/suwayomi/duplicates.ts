@@ -5,6 +5,7 @@ import { allLibrary, libraryChapters } from "./libraryChapters";
 import { numbersIn } from "./libraryGaps";
 import { applyPlan, planMigration } from "./migrate";
 import { adoptLoans, shareLoan } from "./sharedLoans";
+import { offSources } from "./retired";
 import { resting } from "./sourceHealth";
 
 type Row = Record<string, unknown>;
@@ -27,7 +28,7 @@ export function groupRepeated(works: Row[], chapters: Map<string, Row[]>, down: 
 export async function repeatedWorks(client: SuwayomiClient, server: string, signal: AbortSignal): Promise<Repeated[]> {
   const works = await allLibrary(client, signal);
   adoptLoans(server, works);
-  return groupRepeated(works, await libraryChapters(client, signal), resting(server));
+  return groupRepeated(works, await libraryChapters(client, signal), { ...offSources(server), ...resting(server) });
 }
 /** Which copy can complete the kept one, and how many chapters would be left out. */
 export function afterMerge(keep: Copy, others: Copy[]): { filler?: Copy; lost: number } {

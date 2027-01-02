@@ -149,3 +149,25 @@ test('a source rests after two failures in a row, at once when it cannot work', 
     wakeSources('s'); assert.equal(ids(), 'abc');
   } finally { ['localStorage', 'navigator'].forEach((k, i) => before[i] ? Object.defineProperty(globalThis, k, before[i]) : delete globalThis[k]); }
 });
+test('a source is retired on the third day it fails and comes back when it works', async () => {
+  const store = {}, real = Date.now, before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } } });
+  try {
+    const { strike, works, offSources, readRetired, retiredNotice, dismissNotice, forget, whyOff } = await vite.ssrLoadModule('/src/services/suwayomi/retired.ts');
+    strike('s', 'a', 'A', 'HTTP 500'); strike('s', 'a', 'A', 'HTTP 500');
+    assert.equal(readRetired('s').days.a.dates.length, 1, 'several failures in a day are one strike');
+    const days = dates => { store[Object.keys(store)[0]] = JSON.stringify({ days: { a: { name: 'A', since: real() - 2 * 86400000, dates } } }); };
+    days(['x']); strike('s', 'a', 'A', 'HTTP 500'); assert.deepEqual(offSources('s'), {});
+    days(['x', 'y']); works('s', 'a'); strike('s', 'a', 'A', 'HTTP 500'); assert.deepEqual(offSources('s'), {}, 'working once starts over');
+    days(['x', 'y']); strike('s', 'a', 'A', 'HTTP 500'); assert.equal(offSources('s').a.reason, 'HTTP 500');
+    assert.deepEqual(retiredNotice('s'), { kind: 'off', names: ['A'] });
+    dismissNotice('s', 'off'); assert.equal(retiredNotice('s'), null);
+    Date.now = () => real() + 31 * 86400000;
+    assert.equal(retiredNotice('s').kind, 'old'); dismissNotice('s', 'old'); assert.equal(retiredNotice('s'), null);
+    Date.now = real;
+    works('s', 'a'); assert.deepEqual(offSources('s'), {}); assert.deepEqual(retiredNotice('s'), { kind: 'back', names: ['A'] });
+    dismissNotice('s', 'back');
+    days(['x', 'y']); strike('s', 'a', 'A', 'e'); forget('s', id => id === 'a'); assert.deepEqual(offSources('s'), {});
+    assert.notEqual(whyOff('PKIX path building failed'), whyOff('empty'));
+  } finally { Date.now = real; if (before) Object.defineProperty(globalThis, 'localStorage', before); else delete globalThis.localStorage; }
+});

@@ -2,7 +2,7 @@
 
 An Android client for [Suwayomi Server](https://github.com/Suwayomi/Suwayomi-Server). You bring your own server: the app ships with no content, sources or extensions.
 
-**[Download the latest APK](https://github.com/fernandovargaslfgv-prog/ohara-reader/releases/latest)**
+**[Download the APK](https://github.com/fernandovargaslfgv-prog/ohara-reader/releases/latest/download/ohara-reader.apk)**
 
 ## Features
 
@@ -21,7 +21,7 @@ An Android client for [Suwayomi Server](https://github.com/Suwayomi/Suwayomi-Ser
 
 ## Install
 
-1. On your phone, download `ohara-reader-vX.Y.Z.apk` from [Releases](https://github.com/fernandovargaslfgv-prog/ohara-reader/releases/latest).
+1. On your phone, download `ohara-reader.apk` from [Releases](https://github.com/fernandovargaslfgv-prog/ohara-reader/releases/latest).
 2. Open the file. If Android asks, allow your browser or file manager to install unknown apps.
 3. Open Ohara Reader.
 
